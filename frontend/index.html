@@ -281,6 +281,74 @@ tr.disabled-row{background:#FEF2F2}
 
 .expiring-list{display:none}
 
+/* Mobile search button (hidden on desktop) */
+.top-search-btn{
+  display:none;width:34px;height:34px;border-radius:9px;border:1px solid var(--line);
+  background:transparent;color:#475569;font-size:1rem;cursor:pointer;
+  align-items:center;justify-content:center;
+}
+.top-search-btn:hover{background:var(--bg)}
+
+/* Mobile search overlay */
+.mobile-search-overlay{
+  display:none;position:fixed;inset:0;background:rgba(15,23,42,.55);
+  backdrop-filter:blur(3px);z-index:1200;padding:0;
+}
+.mobile-search-overlay.open{display:block}
+.mobile-search-sheet{
+  position:absolute;top:0;left:0;right:0;max-height:100vh;
+  background:#fff;border-radius:0 0 18px 18px;
+  box-shadow:0 20px 60px rgba(15,23,42,.25);
+  display:flex;flex-direction:column;
+  animation:slideDown .25s ease;
+}
+@keyframes slideDown{from{transform:translateY(-16px);opacity:.6}to{transform:none;opacity:1}}
+.ms-head{display:flex;align-items:center;gap:10px;padding:14px 14px 10px;border-bottom:1px solid var(--line)}
+.ms-input-wrap{position:relative;flex:1}
+.ms-input-wrap input{
+  width:100%;padding:12px 40px 12px 38px;border:1.5px solid var(--line);
+  border-radius:12px;font-size:.9rem;background:#FAFBFE;
+}
+.ms-input-wrap input:focus{outline:none;border-color:var(--blue);background:#fff;box-shadow:0 0 0 4px rgba(37,99,235,.10)}
+.ms-input-wrap .s-ic{position:absolute;left:12px;top:50%;transform:translateY(-50%);color:var(--muted-2);font-size:.85rem}
+.ms-input-wrap .clear-x{
+  position:absolute;right:8px;top:50%;transform:translateY(-50%);
+  border:none;background:transparent;color:var(--muted);cursor:pointer;
+  font-size:1rem;padding:6px;border-radius:6px;display:none;
+}
+.ms-input-wrap .clear-x.visible{display:block}
+.ms-input-wrap .clear-x:hover{background:var(--bg);color:var(--red)}
+.ms-close{
+  width:36px;height:36px;border-radius:10px;border:1px solid var(--line);
+  background:#fff;color:#475569;font-size:.95rem;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;
+}
+.ms-close:hover{background:var(--bg);color:var(--red)}
+.ms-meta{padding:10px 16px;font-size:.75rem;color:var(--muted);border-bottom:1px solid var(--line)}
+.ms-meta b{color:var(--ink)}
+.ms-body{padding:8px 12px 16px;overflow-y:auto;flex:1;-webkit-overflow-scrolling:touch}
+.ms-empty{padding:40px 16px;text-align:center;color:var(--muted);font-size:.85rem}
+.ms-result{
+  display:grid;grid-template-columns:1fr auto;gap:4px 10px;
+  padding:12px 14px;margin:8px 0;border:1px solid var(--line);
+  border-radius:12px;background:#fff;cursor:pointer;
+}
+.ms-result:active{background:var(--bg)}
+.ms-result .nm{font-weight:700;font-size:.92rem;color:var(--ink);grid-column:1;grid-row:1}
+.ms-result .acc-plan{font-size:.75rem;color:var(--muted);grid-column:1;grid-row:2}
+.ms-result .dt{font-size:.78rem;color:#334155;grid-column:1;grid-row:3;margin-top:2px}
+.ms-result .chip{grid-column:2;grid-row:1;justify-self:end;align-self:start;font-size:.72rem}
+.ms-result .renew-mini{
+  grid-column:1 / -1;grid-row:4;margin-top:8px;
+  padding:9px 12px;border-radius:9px;border:none;
+  background:var(--blue-50);color:var(--blue);
+  font-weight:700;font-size:.8rem;cursor:pointer;
+}
+
+@media(max-width:640px){
+  .top-search-btn{display:inline-flex}
+}
+
 @media(max-width:1100px){.kpis{grid-template-columns:repeat(3,1fr)}.grid-2{grid-template-columns:1fr}}
 @media(max-width:900px){
   .sidebar{position:fixed;left:0;top:0;bottom:0;transform:translateX(-100%);transition:.25s;z-index:100}
@@ -465,6 +533,9 @@ tr.disabled-row{background:#FEF2F2}
         </div>
 
         <div class="top-actions">
+          <!-- NEW: mobile-only search launcher -->
+          <button class="top-search-btn" title="Search clients" onclick="openMobileSearch()">🔍</button>
+
           <div class="notif-wrap">
             <button class="icon-btn" id="notifBtn" title="Notifications" onclick="toggleNotif()">
               🔔<span class="badge-count" id="notifBadge" style="display:none">0</span>
@@ -772,6 +843,23 @@ tr.disabled-row{background:#FEF2F2}
 </div>
 
 <div id="loadingOverlay" class="loading-overlay"><div class="spinner"></div><span>Working…</span></div>
+
+<!-- MOBILE SEARCH OVERLAY -->
+<div id="mobileSearchOverlay" class="mobile-search-overlay" onclick="closeMobileSearch(event)">
+  <div class="mobile-search-sheet" onclick="event.stopPropagation()">
+    <div class="ms-head">
+      <div class="ms-input-wrap">
+        <span class="s-ic">🔍</span>
+        <input type="text" id="mobileSearchInput" placeholder="Search all clients, phone, or ID…" autocomplete="off"
+               oninput="runMobileSearch()" onkeydown="if(event.key==='Enter')runMobileSearch()">
+        <button class="clear-x" id="mobileSearchClear" onclick="clearMobileSearch()">✕</button>
+      </div>
+      <button class="ms-close" onclick="closeMobileSearch()">✕</button>
+    </div>
+    <div class="ms-meta" id="mobileSearchMeta">Type to search all clients…</div>
+    <div class="ms-body" id="mobileSearchBody"></div>
+  </div>
+</div>
 
 <script>
 /* =========================================================
@@ -1339,6 +1427,95 @@ function showSearchResults(filtered,q){
     </tr>`).join('');
   panel.scrollIntoView({behavior:'smooth'});
 }
+
+/* =========================================================
+   MOBILE SEARCH OVERLAY
+   ========================================================= */
+function openMobileSearch(){
+  const ov=document.getElementById('mobileSearchOverlay');
+  ov.classList.add('open');
+  const input=document.getElementById('mobileSearchInput');
+  input.value='';
+  document.getElementById('mobileSearchClear').classList.remove('visible');
+  document.getElementById('mobileSearchMeta').textContent='Type to search all clients…';
+  document.getElementById('mobileSearchBody').innerHTML='';
+  setTimeout(()=>input.focus(), 80);
+}
+function closeMobileSearch(ev){
+  if(ev && ev.target!==ev.currentTarget) return;
+  document.getElementById('mobileSearchOverlay').classList.remove('open');
+}
+function clearMobileSearch(){
+  const input=document.getElementById('mobileSearchInput');
+  input.value='';
+  document.getElementById('mobileSearchClear').classList.remove('visible');
+  document.getElementById('mobileSearchMeta').textContent='Type to search all clients…';
+  document.getElementById('mobileSearchBody').innerHTML='';
+  input.focus();
+}
+function runMobileSearch(){
+  const q=(document.getElementById('mobileSearchInput').value||'').trim();
+  const clearBtn=document.getElementById('mobileSearchClear');
+  clearBtn.classList.toggle('visible', q.length>0);
+
+  const meta=document.getElementById('mobileSearchMeta');
+  const body=document.getElementById('mobileSearchBody');
+
+  if(!q){
+    meta.textContent='Type to search all clients…';
+    body.innerHTML='';
+    return;
+  }
+
+  const ql=q.toLowerCase();
+  const filtered=clients.filter(c=>
+    [c.accountNumber,c.name,c.phone,c.plan,c.email,c.address]
+      .join(' ').toLowerCase().includes(ql)
+  );
+
+  meta.innerHTML=`Found <b>${filtered.length}</b> of ${clients.length} clients`;
+
+  if(filtered.length===0){
+    body.innerHTML=`<div class="ms-empty">No clients match “${escapeHtml(q)}”.</div>`;
+    return;
+  }
+
+  body.innerHTML=filtered.slice(0,50).map(c=>{
+    const st=getClientStatus(c);
+    const d=calculateDaysLeft(c.endDate);
+    let expNote='';
+    if(st==='expiring') expNote=` · in ${d} day${d!==1?'s':''}`;
+    else if(st==='expired') expNote=` · ${Math.abs(d)} day${Math.abs(d)!==1?'s':''} ago`;
+    return `<div class="ms-result" onclick="jumpToClient('${c.id}')">
+      <div class="nm">${highlight(c.name,q)}</div>
+      <span class="chip ${st==='pending'?'pending':st==='active'?'active':st==='expiring'?'expiring':'expired'}">
+        ${st==='pending'?'Pending':st==='active'?'Active':st==='expiring'?'Expiring':'Expired'}
+      </span>
+      <div class="acc-plan">${highlight(c.accountNumber,q)} · ${highlight(c.plan,q)}</div>
+      <div class="dt">${c.endDate?shortDate(c.endDate):'No end date'}${expNote}</div>
+      ${st!=='active'?`<button class="renew-mini" onclick="event.stopPropagation(); renewClient('${c.id}')">Renew</button>`:''}
+    </div>`;
+  }).join('');
+}
+function jumpToClient(id){
+  closeMobileSearch();
+  const c=clients.find(x=>String(x.id)===String(id));
+  if(!c) return;
+  const gs=document.getElementById('globalSearch');
+  if(gs) gs.value=c.accountNumber||c.name;
+  if(!document.getElementById('dashboard').classList.contains('active')){
+    switchTab({target:document.querySelector('[data-tab=dashboard]')},'dashboard');
+  }
+  runGlobalSearch();
+}
+
+/* Close mobile search with Escape */
+document.addEventListener('keydown', e=>{
+  if(e.key==='Escape'){
+    const ov=document.getElementById('mobileSearchOverlay');
+    if(ov && ov.classList.contains('open')) closeMobileSearch();
+  }
+});
 
 /* KPI FILTER PANEL */
 function filterByStat(type, element){
