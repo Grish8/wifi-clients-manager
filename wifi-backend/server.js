@@ -49,6 +49,21 @@ const pool = new Pool({
     connectionTimeoutMillis: 10000
 });
 
+let lastSyncAt = null;
+
+async function setLastSyncNow() {
+    lastSyncAt = new Date().toISOString();
+    try {
+        await pool.query(
+            `INSERT INTO app_meta (key, value, updated_at) VALUES ('last_sync_at', $1, NOW())
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+            [lastSyncAt]
+        );
+    } catch (err) {
+        console.error('setLastSync:', err.message);
+    }
+}
+
 // Test connection + verify tables
 (async () => {
     try {
@@ -102,7 +117,18 @@ const pool = new Pool({
             );
         `);
 
-        console.log('✅ All tables ready (clients, renewal_history, admin_credentials)');
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS app_meta (
+                key TEXT PRIMARY KEY,
+                value TEXT,
+                updated_at TIMESTAMP DEFAULT NOW()
+            );
+        `);
+        const syncMeta = await pool.query(`SELECT value FROM app_meta WHERE key = 'last_sync_at'`);
+        if (syncMeta.rows.length) lastSyncAt = syncMeta.rows[0].value;
+        console.log('✅ app_meta ready (last sync: ' + (lastSyncAt || 'never') + ')');
+
+        console.log('✅ All tables ready (clients, renewal_history, admin_credentials, app_meta)');
 
         const creds = await pool.query('SELECT COUNT(*) as c FROM admin_credentials');
         if (Number(creds.rows[0].c) === 0) {
@@ -221,6 +247,48 @@ app.post('/api/auth/change-password', requireAuth, async (req, res) => {
 });
 
 // =====================================================
+// NOTIFICATIONS (in-memory, capped at 100)
+// =====================================================
+const notifications = [];
+
+function pushNotification(type, payload) {
+    notifications.unshift({
+        id: crypto.randomUUID(),
+        type,
+        ...payload,
+        at: new Date().toISOString()
+    });
+    if (notifications.length > 100) notifications.length = 100;
+}
+
+// =====================================================
+// CLASSIFY NEW/EDITED CLIENT → expiring / expired notifications
+// =====================================================
+function classifyClientNotification(account_number, name, end_date, pending_end_date) {
+    if (pending_end_date === true || !end_date) return;
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const end = new Date(end_date + 'T12:00:00Z');
+    end.setHours(0, 0, 0, 0);
+    const daysLeft = Math.round((end - today) / (1000 * 60 * 60 * 24));
+
+    if (daysLeft < 0) {
+        pushNotification('client_expired', {
+            name, account_number, days_expired: Math.abs(daysLeft)
+        });
+    } else if (daysLeft <= 7) {
+        pushNotification('client_expiring', {
+            name, account_number, days_left: daysLeft
+        });
+    }
+}
+
+app.get('/api/notifications', (req, res) => {
+    res.json({ items: notifications });
+});
+
+// =====================================================
 // HEALTH
 // =====================================================
 app.get('/api/health', async (req, res) => {
@@ -277,6 +345,8 @@ app.post('/api/clients', async (req, res) => {
             [account_number, name, phone, email || null, address || null, plan, price, start_date || null, end_date || null]
         );
         console.log(`✅ Added client: ${name} (${account_number})`);
+        pushNotification('client_added', { name, account_number, plan });
+        classifyClientNotification(account_number, name, end_date, false);
         res.status(201).json(result.rows[0]);
     } catch (err) {
         if (err.code === '23505') return res.status(400).json({ error: 'Account number already exists' });
@@ -314,6 +384,8 @@ app.put('/api/clients/:id', async (req, res) => {
         if (result.rows.length === 0) return res.status(404).json({ error: 'Client not found' });
 
         console.log(`✅ Updated client: ${name} (${account_number})`);
+        pushNotification('client_updated', { name, account_number, plan });
+        classifyClientNotification(account_number, name, end_date, result.rows[0].pending_end_date);
         res.json({
             ...result.rows[0],
             _previous_end_date: previousEndDate,
@@ -393,6 +465,10 @@ app.delete('/api/clients/:id', async (req, res) => {
         const result = await pool.query('DELETE FROM clients WHERE id = $1 RETURNING *', [id]);
         if (result.rows.length === 0) return res.status(404).json({ error: 'Client not found' });
         console.log(`✅ Deleted client: ${result.rows[0].name} (${result.rows[0].account_number})`);
+        pushNotification('client_deleted', {
+            name: result.rows[0].name,
+            account_number: result.rows[0].account_number
+        });
         res.json({ message: 'Client deleted', client: result.rows[0] });
     } catch (err) {
         sendDbError(res, err, 'DELETE');
@@ -426,6 +502,9 @@ app.post('/api/history', async (req, res) => {
             [account_number, client_name, plan, type, previous_end_date || null, new_end_date || null]
         );
         console.log(`✅ History recorded: ${type} - ${client_name}`);
+        if (type === 'renewal') {
+            pushNotification('renewal', { name: client_name, account_number, plan });
+        }
         res.status(201).json(result.rows[0]);
     } catch (err) {
         sendDbError(res, err, 'POST history');
@@ -708,6 +787,8 @@ async function syncFromGoogleSheet() {
         }
 
         console.log(`✅ Sync complete: ${inserted} inserted, ${updated} updated, ${deleted} deleted, ${skipped} skipped`);
+        await setLastSyncNow();
+        pushNotification('sync', { inserted, updated, deleted });
         return { success: true, inserted, updated, deleted, skipped, errors };
     } catch (err) {
         console.error('❌ Sync failed:', err.message);
@@ -721,6 +802,18 @@ app.post('/api/sync-sheets', requireAuth, async (req, res) => {
         res.json(result);
     } catch (err) {
         res.status(500).json({ error: err.message });
+    }
+});
+
+app.get('/api/sync-status', async (req, res) => {
+    try {
+        const result = await pool.query(`SELECT value, updated_at FROM app_meta WHERE key = 'last_sync_at'`);
+        res.json({
+            lastSyncAt: result.rows.length ? result.rows[0].value : null,
+            serverNow: new Date().toISOString()
+        });
+    } catch (err) {
+        sendDbError(res, err, 'sync-status');
     }
 });
 
