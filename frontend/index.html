@@ -506,7 +506,7 @@ tr.disabled-row{background:#FEF2F2}
       </nav>
       <div class="side-footer">
         <div class="conn-pill"><span class="dot" id="connectionDot"></span><span id="connectionText">Connecting…</span></div>
-        <button class="side-btn" onclick="loadClients()">⟳ Refresh</button>
+        <button class="side-btn" id="refreshBtn" onclick="refreshAll()">⟳ <span>Refresh</span></button>
         <button class="side-btn primary" onclick="syncSheets()">▤ Sync Sheets</button>
         <button class="side-btn" onclick="openChangePasswordModal()">🔑 Change Password</button>
         <button class="side-btn" onclick="logout()">↩ Logout</button>
@@ -873,7 +873,8 @@ const SYNC_STATUS_URL  = 'https://wifi-clients-manager.onrender.com/api/sync-sta
 const NOTIF_URL        = 'https://wifi-clients-manager.onrender.com/api/notifications';
 const BASE_URL         = API_URL.replace('/clients','');
 
-let isLoggedIn=false, authToken=null;
+let isLoggedIn = false;
+let authToken  = localStorage.getItem('wcm_auth_token') || null;
 function authHeaders(){ return {'Content-Type':'application/json','x-auth-token': authToken || ''}; }
 
 function showLogin(){
@@ -914,7 +915,9 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
     const r=await fetch(`${AUTH_URL}/login`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
     if(r.ok){
       const data=await r.json();
-      authToken=data.token; isLoggedIn=true;
+      authToken = data.token;
+      localStorage.setItem('wcm_auth_token', authToken);
+      isLoggedIn = true;
       startKeepAlive(); startSyncPolling(); startNotifPolling();
       showApp();
     } else {
@@ -929,7 +932,10 @@ async function logout(){
   if(!confirm('Are you sure you want to log out?')) return;
   stopKeepAlive(); stopSyncPolling(); stopNotifPolling();
   try{ await fetch(`${AUTH_URL}/logout`,{method:'POST',headers:authHeaders()}); }catch(e){}
-  authToken=null; isLoggedIn=false; showLogin();
+  authToken = null;
+  isLoggedIn = false;
+  localStorage.removeItem('wcm_auth_token');
+  showLogin();
 }
 
 /* keep-alive */
@@ -1110,7 +1116,7 @@ let inactivityTimer;
 function resetInactivityTimer(){
   clearTimeout(inactivityTimer);
   inactivityTimer=setTimeout(()=>{
-    if(isLoggedIn){ stopKeepAlive(); stopSyncPolling(); stopNotifPolling(); authToken=null; isLoggedIn=false; alert('🔒 Logged out due to inactivity.'); showLogin(); }
+    if(isLoggedIn){ stopKeepAlive(); stopSyncPolling(); stopNotifPolling(); authToken=null; localStorage.removeItem('wcm_auth_token'); isLoggedIn=false; alert('🔒 Logged out due to inactivity.'); showLogin(); }
   },30*60*1000);
 }
 ['click','keypress','mousemove','touchstart'].forEach(evt=>document.addEventListener(evt,resetInactivityTimer,{passive:true}));
@@ -1168,6 +1174,39 @@ async function loadClients(){
     console.error('loadClients:',err); setConnectionStatus(false);
     const c=document.getElementById('alertsContainer');
     if(c) c.innerHTML=`<div class="alert alert-danger">⚠️ Could not load clients. Is the backend running?</div>`;
+  }
+}
+/* =========================================================
+   REFRESH BUTTON — reload everything with visual feedback
+   ========================================================= */
+async function refreshAll(){
+  const btn = document.getElementById('refreshBtn');
+  const label = btn ? btn.querySelector('span') : null;
+  if (btn) { btn.disabled = true; btn.style.opacity = '0.7'; }
+  if (label) label.textContent = 'Refreshing…';
+
+  try {
+    await Promise.all([
+      loadClients(),
+      refreshSyncStatus(),
+      refreshNotifications()
+    ]);
+    // Re-render whatever tab is currently open
+    const activeTab = document.querySelector('.tab-content.active');
+    if (activeTab) {
+      if (activeTab.id === 'clients') renderActiveClients();
+      else if (activeTab.id === 'expired') renderExpiredClients();
+      else if (activeTab.id === 'pending') renderPendingClients();
+      else if (activeTab.id === 'history') renderHistory();
+      else updateStats();
+    }
+    if (label) label.textContent = 'Refreshed ✓';
+    setTimeout(() => { if (label) label.textContent = 'Refresh'; }, 1200);
+  } catch (e) {
+    if (label) label.textContent = 'Refresh failed';
+    setTimeout(() => { if (label) label.textContent = 'Refresh'; }, 1500);
+  } finally {
+    if (btn) { btn.disabled = false; btn.style.opacity = ''; }
   }
 }
 async function syncSheets(){
@@ -1792,9 +1831,28 @@ function getDefaultRenewalDate(){
 }
 
 document.getElementById('clientForm').addEventListener('submit', addClient);
-showLogin();
 setDefaultDates();
 resetInactivityTimer();
+
+/* Try to restore a saved session before showing the login screen */
+(async function bootstrap(){
+  if (authToken) {
+    try {
+      const r = await fetch(`${AUTH_URL}/verify`, {headers: authHeaders()});
+      if (r.ok) {
+        isLoggedIn = true;
+        startKeepAlive();
+        startSyncPolling();
+        startNotifPolling();
+        showApp();
+        return;
+      }
+    } catch (e) { /* fall through to login */ }
+  }
+  localStorage.removeItem('wcm_auth_token');
+  authToken = null;
+  showLogin();
+})();
 </script>
 </body>
 </html>
