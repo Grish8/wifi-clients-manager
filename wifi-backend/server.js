@@ -124,11 +124,24 @@ async function setLastSyncNow() {
                 updated_at TIMESTAMP DEFAULT NOW()
             );
         `);
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS notified_clients (
+                account_number VARCHAR(50) PRIMARY KEY,
+                expiring_notified_at TIMESTAMP,
+                expired_notified_at TIMESTAMP
+            );
+        `);
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS auth_sessions (
+                token TEXT PRIMARY KEY,
+                created_at TIMESTAMP DEFAULT NOW()
+            );
+        `);
         const syncMeta = await pool.query(`SELECT value FROM app_meta WHERE key = 'last_sync_at'`);
         if (syncMeta.rows.length) lastSyncAt = syncMeta.rows[0].value;
         console.log('✅ app_meta ready (last sync: ' + (lastSyncAt || 'never') + ')');
 
-        console.log('✅ All tables ready (clients, renewal_history, admin_credentials, app_meta)');
+        console.log('✅ All tables ready (clients, renewal_history, admin_credentials, app_meta, notified_clients, auth_sessions)');
 
         const creds = await pool.query('SELECT COUNT(*) as c FROM admin_credentials');
         if (Number(creds.rows[0].c) === 0) {
@@ -142,6 +155,9 @@ async function setLastSyncNow() {
 
         const count = await pool.query('SELECT COUNT(*) as c FROM clients');
         console.log(`   Clients in DB: ${count.rows[0].c}`);
+
+        setTimeout(scanExpiryNotifications, 5000);
+        setInterval(scanExpiryNotifications, 60 * 60 * 1000);
 
         if (process.env.GOOGLE_APPLICATION_CREDENTIALS && process.env.GOOGLE_SHEET_ID) {
             syncFromGoogleSheet().catch(err => console.error('Startup sync error:', err));
@@ -173,32 +189,39 @@ function sendDbError(res, err, context) {
 // =====================================================
 // SESSION MANAGEMENT
 // =====================================================
-const sessions = new Map();
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
 
-function createSession() {
+async function createSession() {
     const token = crypto.randomBytes(32).toString('hex');
-    sessions.set(token, { createdAt: Date.now() });
+    await pool.query('INSERT INTO auth_sessions (token) VALUES ($1)', [token]);
     return token;
 }
 
-function isValidSession(token) {
+async function isValidSession(token) {
     if (!token) return false;
-    const s = sessions.get(token);
-    if (!s) return false;
-    if (Date.now() - s.createdAt > SESSION_TTL_MS) {
-        sessions.delete(token);
+    const r = await pool.query(
+        'SELECT created_at FROM auth_sessions WHERE token = $1',
+        [token]
+    );
+    if (r.rows.length === 0) return false;
+    const age = Date.now() - new Date(r.rows[0].created_at).getTime();
+    if (age > SESSION_TTL_MS) {
+        await pool.query('DELETE FROM auth_sessions WHERE token = $1', [token]);
         return false;
     }
     return true;
 }
 
-function requireAuth(req, res, next) {
+async function requireAuth(req, res, next) {
     const token = req.headers['x-auth-token'];
-    if (!isValidSession(token)) {
-        return res.status(401).json({ error: 'Unauthorized. Please log in.' });
+    try {
+        if (!(await isValidSession(token))) {
+            return res.status(401).json({ error: 'Unauthorized. Please log in.' });
+        }
+        next();
+    } catch (err) {
+        sendDbError(res, err, 'Authentication');
     }
-    next();
 }
 
 // =====================================================
@@ -214,17 +237,25 @@ app.post('/api/auth/login', async (req, res) => {
         }
         const ok = await bcrypt.compare(password, result.rows[0].password_hash);
         if (!ok) return res.status(401).json({ error: 'Incorrect password' });
-        const token = createSession();
+        const token = await createSession();
         res.json({ success: true, token });
     } catch (err) {
         sendDbError(res, err, 'Login');
     }
 });
 
-app.post('/api/auth/logout', (req, res) => {
+app.post('/api/auth/logout', async (req, res) => {
     const token = req.headers['x-auth-token'];
-    if (token) sessions.delete(token);
-    res.json({ success: true });
+    try {
+        if (token) await pool.query('DELETE FROM auth_sessions WHERE token = $1', [token]);
+        res.json({ success: true });
+    } catch (err) {
+        sendDbError(res, err, 'Logout');
+    }
+});
+
+app.get('/api/auth/verify', requireAuth, (req, res) => {
+    res.json({ valid: true });
 });
 
 app.post('/api/auth/change-password', requireAuth, async (req, res) => {
@@ -259,6 +290,59 @@ function pushNotification(type, payload) {
         at: new Date().toISOString()
     });
     if (notifications.length > 100) notifications.length = 100;
+}
+
+// =====================================================
+// HOURLY EXPIRY CLASSIFIER → notifications
+// =====================================================
+async function scanExpiryNotifications() {
+    try {
+        const r = await pool.query(`
+            SELECT c.account_number, c.name, c.end_date,
+                   n.expiring_notified_at, n.expired_notified_at
+              FROM clients c
+              LEFT JOIN notified_clients n USING (account_number)
+             WHERE c.end_date IS NOT NULL
+               AND c.pending_end_date = FALSE
+        `);
+
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        for (const row of r.rows) {
+            const end = new Date(row.end_date + 'T12:00:00Z');
+            end.setHours(0, 0, 0, 0);
+            const daysLeft = Math.round((end - today) / (1000 * 60 * 60 * 24));
+
+            if (daysLeft < 0 && !row.expired_notified_at) {
+                pushNotification('client_expired', {
+                    name: row.name,
+                    account_number: row.account_number,
+                    days_expired: Math.abs(daysLeft)
+                });
+                await pool.query(`
+                    INSERT INTO notified_clients (account_number, expired_notified_at)
+                    VALUES ($1, NOW())
+                    ON CONFLICT (account_number)
+                    DO UPDATE SET expired_notified_at = NOW()
+                `, [row.account_number]);
+            } else if (daysLeft >= 0 && daysLeft <= 7 && !row.expiring_notified_at) {
+                pushNotification('client_expiring', {
+                    name: row.name,
+                    account_number: row.account_number,
+                    days_left: daysLeft
+                });
+                await pool.query(`
+                    INSERT INTO notified_clients (account_number, expiring_notified_at)
+                    VALUES ($1, NOW())
+                    ON CONFLICT (account_number)
+                    DO UPDATE SET expiring_notified_at = NOW()
+                `, [row.account_number]);
+            }
+        }
+    } catch (e) {
+        console.error('scanExpiryNotifications:', e.message);
+    }
 }
 
 // =====================================================
@@ -382,6 +466,12 @@ app.put('/api/clients/:id', async (req, res) => {
             [account_number, name, phone, email || null, address || null, plan, price, start_date || null, end_date || null, id]
         );
         if (result.rows.length === 0) return res.status(404).json({ error: 'Client not found' });
+
+        await pool.query(`
+            DELETE FROM notified_clients
+             WHERE account_number = $1
+               AND $2::date > CURRENT_DATE + 7
+        `, [account_number, end_date]);
 
         console.log(`✅ Updated client: ${name} (${account_number})`);
         pushNotification('client_updated', { name, account_number, plan });
