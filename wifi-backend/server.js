@@ -786,16 +786,17 @@ async function syncFromGoogleSheet() {
                                 address = EXCLUDED.address,
                                 plan = EXCLUDED.plan,
                                 price = EXCLUDED.price,
-                                start_date = EXCLUDED.start_date,
+                                start_date = CASE
+                                    WHEN EXCLUDED.pending_end_date = TRUE THEN EXCLUDED.start_date
+                                    ELSE clients.start_date
+                                END,
                                 end_date = CASE
-                                    WHEN clients.end_date IS NULL AND clients.pending_end_date = TRUE THEN EXCLUDED.end_date
+                                    WHEN EXCLUDED.pending_end_date = TRUE THEN NULL
                                     ELSE clients.end_date
                                 END,
                                 pending_end_date = CASE
-                                    WHEN clients.pending_end_date = TRUE
-                                         AND clients.end_date IS NULL
-                                         AND EXCLUDED.end_date IS NULL THEN TRUE
-                                    ELSE FALSE
+                                    WHEN EXCLUDED.pending_end_date = TRUE THEN TRUE
+                                    ELSE clients.pending_end_date
                                 END
                              RETURNING (xmax = 0) AS inserted`,
                             [
