@@ -64,6 +64,23 @@ async function setLastSyncNow() {
     }
 }
 
+// =====================================================
+// Has this client already been renewed for this exact date?
+// =====================================================
+async function alreadyRenewed(account_number, renewalDateYMD) {
+    if (!account_number || !renewalDateYMD) return false;
+    const r = await pool.query(
+        `SELECT 1
+           FROM renewal_history
+          WHERE account_number = $1
+            AND type = 'renewal'
+            AND new_end_date = $2
+          LIMIT 1`,
+        [account_number, renewalDateYMD]
+    );
+    return r.rows.length > 0;
+}
+
 // Test connection + verify tables
 (async () => {
     try {
@@ -532,6 +549,33 @@ app.post('/api/clients/:id/reset-pending', requireAuth, async (req, res) => {
     const { id } = req.params;
     const { start_date } = req.body; // optional new start date
     try {
+        const cur = await pool.query(
+            'SELECT account_number, end_date FROM clients WHERE id = $1',
+            [id]
+        );
+        if (cur.rows.length === 0) {
+            return res.status(404).json({ error: 'Client not found' });
+        }
+        const { account_number } = cur.rows[0];
+
+        if (cur.rows[0].end_date) {
+            const check = await pool.query(
+                `SELECT 1
+                   FROM renewal_history
+                  WHERE account_number = $1
+                    AND type = 'renewal'
+                    AND new_end_date IS NOT NULL
+                    AND created_at > NOW() - INTERVAL '30 days'
+                  LIMIT 1`,
+                [account_number]
+            );
+            if (check.rows.length > 0) {
+                return res.status(409).json({
+                    error: 'This client was renewed in the last 30 days — reset to pending is blocked. Delete the renewal history entry first if you really need to reset.'
+                });
+            }
+        }
+
         const result = await pool.query(
             `UPDATE clients SET
                 start_date = COALESCE($1, start_date),
@@ -672,7 +716,7 @@ async function syncFromGoogleSheet() {
             { id: process.env.GOOGLE_SHEET_ID, tab: 'NOVEMBER-CONFIG' },
         ];
 
-        let inserted = 0, updated = 0, skipped = 0, deleted = 0;
+        let inserted = 0, updated = 0, skipped = 0, deleted = 0, skippedAlreadyRenewed = 0;
         const errors = [];
 
         // ── Track every account_number found in ANY synced tab ──
@@ -776,6 +820,17 @@ async function syncFromGoogleSheet() {
                     if (renewalNorm) renewalAccounts.add(String(account_number).toUpperCase());
 
                     try {
+                        // If the sheet has a renewal date AND we already logged a renewal
+                        // for that same date, don't touch this client at all.
+                        if (pendingEndDate && renewalNorm) {
+                            if (await alreadyRenewed(record.account_number, renewalNorm)) {
+                                console.log(`   ⏭️  Skipping ${record.account_number}: already renewed on ${renewalNorm}`);
+                                skippedAlreadyRenewed++;
+                                skipped++;
+                                continue;
+                            }
+                        }
+
                         const result = await pool.query(
                             `INSERT INTO clients
                                 (account_number, name, phone, email, address, plan, price, start_date, end_date, pending_end_date)
@@ -896,7 +951,7 @@ async function syncFromGoogleSheet() {
         console.log(`✅ Sync complete: ${inserted} inserted, ${updated} updated, ${deleted} deleted, ${skipped} skipped`);
         await setLastSyncNow();
         pushNotification('sync', { inserted, updated, deleted });
-        return { success: true, inserted, updated, deleted, skipped, skippedRenewals, errors };
+        return { success: true, inserted, updated, deleted, skipped, skippedRenewals, skippedAlreadyRenewed, errors };
     } catch (err) {
         console.error('❌ Sync failed:', err.message);
         throw err;

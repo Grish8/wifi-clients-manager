@@ -1158,6 +1158,7 @@ async function loadClients(){
   try{
     const [cRes,hRes]=await Promise.all([fetch(API_URL), fetch(HISTORY_API_URL).catch(()=>null)]);
     if(!cRes.ok) throw new Error('Bad response '+cRes.status);
+    if(hRes && hRes.ok) renewalHistory=await hRes.json(); else renewalHistory=[];
     const rows=await cRes.json();
     clients=rows.map(normalizeClient);
     setConnectionStatus(true);
@@ -1170,7 +1171,6 @@ async function loadClients(){
       else if(activeTab.id==='history') renderHistory();
     }
     if(lastGlobalSearch.query) runGlobalSearch();
-    if(hRes && hRes.ok) renewalHistory=await hRes.json(); else renewalHistory=[];
     refreshNotifications();
   }catch(err){
     console.error('loadClients:',err); setConnectionStatus(false);
@@ -1242,7 +1242,25 @@ function getClientStatus(c){
 function getActiveClients(){ return clients.filter(c=>!c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate)>=0); }
 function getExpiredClients(){ return clients.filter(c=>!c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate)<0); }
 function getExpiringSoonClients(){ return clients.filter(c=>{ if(c.pendingEndDate||!c.endDate) return false; const d=calculateDaysLeft(c.endDate); return d>=0&&d<=7; }); }
-function getPendingClients(){ return clients.filter(c=>c.pendingEndDate===true); }
+function getPendingClients(){
+  return clients.filter(c=>{
+    if (c.pendingEndDate !== true) return false;
+
+    // Hide if this client has already been renewed for the same
+    // renewal date that sits in startDate (what the sheet populated).
+    // We compare against startDate because that's what the sync writes
+    // into renewal_history.new_end_date when it triggers the move.
+    const alreadyLogged = renewalHistory.some(h =>
+      h.type === 'renewal' &&
+      h.account_number === c.accountNumber &&
+      h.new_end_date &&
+      toYMD(h.new_end_date) === c.startDate
+    );
+    if (alreadyLogged) return false;
+
+    return true;
+  });
+}
 
 function formatDate(ds){
   const d=parseDateExact(ds); if(!d) return '—';
