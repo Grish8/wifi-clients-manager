@@ -1219,7 +1219,7 @@ async function syncSheets(){
     const j=await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(j.error||`Sync failed (${r.status})`);
     await loadClients(); await refreshSyncStatus();
-    if(typeof j.inserted==='number'){ alert(`✅ Sync complete:\n${j.inserted} inserted\n${j.updated} updated\n${j.deleted||0} deleted`); }
+    if(typeof j.inserted==='number'){ alert(`✅ Sync complete:\n${j.inserted} inserted\n${j.updated} updated\n${j.deleted||0} deleted` + (j.movedToPending ? `\n${j.movedToPending} moved to Pending End Date` : '')); }
     else alert(j.message||'✅ Sync complete.');
   }catch(e){ alert(`❌ ${e.message||'Could not sync from Google Sheets.'}`); }
   finally{ showLoading(false); }

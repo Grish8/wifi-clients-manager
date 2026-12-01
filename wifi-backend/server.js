@@ -716,7 +716,7 @@ async function syncFromGoogleSheet() {
             { id: process.env.GOOGLE_SHEET_ID, tab: 'NOVEMBER-CONFIG' },
         ];
 
-        let inserted = 0, updated = 0, skipped = 0, deleted = 0, skippedAlreadyRenewed = 0;
+        let inserted = 0, updated = 0, skipped = 0, deleted = 0, skippedAlreadyRenewed = 0, movedToPending = 0;
         const errors = [];
 
         // ── Track every account_number found in ANY synced tab ──
@@ -843,23 +843,36 @@ async function syncFromGoogleSheet() {
                                 address = EXCLUDED.address,
                                 plan = EXCLUDED.plan,
                                 price = EXCLUDED.price,
-                                -- Preserve manual renewals; only sheet renewal dates move clients to pending.
+
+                                -- Active clients are protected; sheet renewal dates move all others to pending.
                                 start_date = CASE
-                                    WHEN clients.end_date IS NOT NULL THEN clients.start_date
-                                    WHEN EXCLUDED.pending_end_date = TRUE THEN EXCLUDED.start_date
+                                    WHEN clients.end_date IS NOT NULL
+                                         AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
+                                         AND EXCLUDED.pending_end_date = TRUE
+                                        THEN clients.start_date
+                                    WHEN EXCLUDED.pending_end_date = TRUE
+                                        THEN EXCLUDED.start_date
                                     ELSE clients.start_date
                                 END,
                                 end_date = CASE
-                                    WHEN clients.end_date IS NOT NULL THEN clients.end_date
-                                    WHEN EXCLUDED.pending_end_date = TRUE THEN NULL
+                                    WHEN clients.end_date IS NOT NULL
+                                         AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
+                                         AND EXCLUDED.pending_end_date = TRUE
+                                        THEN clients.end_date
+                                    WHEN EXCLUDED.pending_end_date = TRUE
+                                        THEN NULL
                                     ELSE clients.end_date
                                 END,
                                 pending_end_date = CASE
-                                    WHEN clients.end_date IS NOT NULL THEN FALSE
-                                    WHEN EXCLUDED.pending_end_date = TRUE THEN TRUE
+                                    WHEN clients.end_date IS NOT NULL
+                                         AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
+                                         AND EXCLUDED.pending_end_date = TRUE
+                                        THEN FALSE
+                                    WHEN EXCLUDED.pending_end_date = TRUE
+                                        THEN TRUE
                                     ELSE clients.pending_end_date
                                 END
-                             RETURNING (xmax = 0) AS inserted`,
+                             RETURNING (xmax = 0) AS inserted, pending_end_date`,
                             [
                                 record.account_number,
                                 record.name,
@@ -875,6 +888,7 @@ async function syncFromGoogleSheet() {
                         );
                         if (result.rows[0].inserted) inserted++;
                         else updated++;
+                        if (pendingEndDate && result.rows[0].pending_end_date === true) movedToPending++;
                     } catch (rowErr) {
                         const msg = `Row ${r + 1} (${record.account_number}): ${rowErr.message}`;
                         console.error(`   ❌ ${msg}`);
@@ -951,7 +965,7 @@ async function syncFromGoogleSheet() {
         console.log(`✅ Sync complete: ${inserted} inserted, ${updated} updated, ${deleted} deleted, ${skipped} skipped`);
         await setLastSyncNow();
         pushNotification('sync', { inserted, updated, deleted });
-        return { success: true, inserted, updated, deleted, skipped, skippedRenewals, skippedAlreadyRenewed, errors };
+        return { success: true, inserted, updated, deleted, skipped, skippedRenewals, skippedAlreadyRenewed, movedToPending, errors };
     } catch (err) {
         console.error('❌ Sync failed:', err.message);
         throw err;
