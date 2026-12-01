@@ -711,10 +711,26 @@ async function syncFromGoogleSheet() {
             scopes: ['https://www.googleapis.com/auth/spreadsheets.readonly'],
         });
         const sheets = google.sheets({ version: 'v4', auth });
-        const SOURCES = [
-            { id: process.env.GOOGLE_SHEET_ID, tab: 'OCTOBER-CONFG' },
-            { id: process.env.GOOGLE_SHEET_ID, tab: 'NOVEMBER-CONFIG' },
-        ];
+        let SOURCES = [];
+        try {
+            const meta = await sheets.spreadsheets.get({
+                spreadsheetId: process.env.GOOGLE_SHEET_ID,
+                fields: 'sheets.properties.title',
+            });
+            const titles = (meta.data.sheets || [])
+                .map(s => s.properties && s.properties.title)
+                .filter(Boolean);
+
+            SOURCES = titles.map(t => ({ id: process.env.GOOGLE_SHEET_ID, tab: t }));
+            console.log(`   📑 Found ${SOURCES.length} tab(s): ${titles.join(', ')}`);
+        } catch (e) {
+            console.error('   ❌ Could not list tabs:', e.message);
+            // Fall back to the two known tabs so sync doesn't break completely
+            SOURCES = [
+                { id: process.env.GOOGLE_SHEET_ID, tab: 'OCTOBER-CONFG' },
+                { id: process.env.GOOGLE_SHEET_ID, tab: 'NOVEMBER-CONFIG' },
+            ];
+        }
 
         let inserted = 0, updated = 0, skipped = 0, deleted = 0, skippedAlreadyRenewed = 0, movedToPending = 0;
         const errors = [];
@@ -722,6 +738,9 @@ async function syncFromGoogleSheet() {
         // ── Track every account_number found in ANY synced tab ──
         // We use a Set so duplicates across tabs don't matter.
         const sheetAccounts = new Set();
+        // Per-client accumulator — merges rows from multiple tabs
+        // key = ACCOUNT (upper-cased), value = { record, pendingEndDate, renewalNorm, startNorm, endNorm }
+        const accumulated = new Map();
         const renewalAccounts = new Set();
 
         for (const src of SOURCES) {
@@ -819,87 +838,143 @@ async function syncFromGoogleSheet() {
                     }
                     if (renewalNorm) renewalAccounts.add(String(account_number).toUpperCase());
 
-                    try {
-                        // If the sheet has a renewal date AND we already logged a renewal
-                        // for that same date, don't touch this client at all.
-                        if (pendingEndDate && renewalNorm) {
-                            if (await alreadyRenewed(record.account_number, renewalNorm)) {
-                                console.log(`   ⏭️  Skipping ${record.account_number}: already renewed on ${renewalNorm}`);
-                                skippedAlreadyRenewed++;
-                                skipped++;
-                                continue;
-                            }
-                        }
+                    const key = String(account_number).toUpperCase();
+                    const existing = accumulated.get(key);
 
-                        const result = await pool.query(
-                            `INSERT INTO clients
-                                (account_number, name, phone, email, address, plan, price, start_date, end_date, pending_end_date)
-                             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-                             ON CONFLICT (account_number)
-                             DO UPDATE SET
-                                name = EXCLUDED.name,
-                                phone = EXCLUDED.phone,
-                                email = EXCLUDED.email,
-                                address = EXCLUDED.address,
-                                plan = EXCLUDED.plan,
-                                price = EXCLUDED.price,
-
-                                -- Active clients are protected; sheet renewal dates move all others to pending.
-                                start_date = CASE
-                                    WHEN clients.end_date IS NOT NULL
-                                         AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
-                                         AND EXCLUDED.pending_end_date = TRUE
-                                        THEN clients.start_date
-                                    WHEN EXCLUDED.pending_end_date = TRUE
-                                        THEN EXCLUDED.start_date
-                                    ELSE clients.start_date
-                                END,
-                                end_date = CASE
-                                    WHEN clients.end_date IS NOT NULL
-                                         AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
-                                         AND EXCLUDED.pending_end_date = TRUE
-                                        THEN clients.end_date
-                                    WHEN EXCLUDED.pending_end_date = TRUE
-                                        THEN NULL
-                                    ELSE clients.end_date
-                                END,
-                                pending_end_date = CASE
-                                    WHEN clients.end_date IS NOT NULL
-                                         AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
-                                         AND EXCLUDED.pending_end_date = TRUE
-                                        THEN FALSE
-                                    WHEN EXCLUDED.pending_end_date = TRUE
-                                        THEN TRUE
-                                    ELSE clients.pending_end_date
-                                END
-                             RETURNING (xmax = 0) AS inserted, pending_end_date`,
-                            [
-                                record.account_number,
-                                record.name,
-                                record.phone,
-                                record.email || null,
-                                record.address,
-                                record.plan,
-                                record.price,
-                                record.start_date,
-                                record.end_date,
+                    if (!existing) {
+                        accumulated.set(key, {
+                            record,
+                            pendingEndDate,
+                            renewalNorm,
+                            startNorm,
+                            endNorm,
+                        });
+                    } else {
+                        // Merge: prefer the row that actually has a renewal date.
+                        // If either has a renewal date, keep the renewal-date version.
+                        if (pendingEndDate && !existing.pendingEndDate) {
+                            accumulated.set(key, {
+                                record,
                                 pendingEndDate,
-                            ]
-                        );
-                        if (result.rows[0].inserted) inserted++;
-                        else updated++;
-                        if (pendingEndDate && result.rows[0].pending_end_date === true) movedToPending++;
-                    } catch (rowErr) {
-                        const msg = `Row ${r + 1} (${record.account_number}): ${rowErr.message}`;
-                        console.error(`   ❌ ${msg}`);
-                        errors.push(msg);
-                        skipped++;
+                                renewalNorm,
+                                startNorm,
+                                endNorm,
+                            });
+                        } else if (!pendingEndDate && existing.pendingEndDate) {
+                            // keep existing; optionally update non-date fields from the newer row
+                            existing.record.phone = record.phone || existing.record.phone;
+                            existing.record.email = record.email || existing.record.email;
+                            existing.record.address = record.address || existing.record.address;
+                            existing.record.plan = record.plan || existing.record.plan;
+                            existing.record.price = record.price || existing.record.price;
+                        } else {
+                            // Keep the existing date values and merge newer non-empty fields.
+                            existing.record.phone = record.phone || existing.record.phone;
+                            existing.record.email = record.email || existing.record.email;
+                            existing.record.address = record.address || existing.record.address;
+                            existing.record.plan = record.plan || existing.record.plan;
+                            existing.record.price = record.price || existing.record.price;
+                        }
                     }
                 }
             } catch (tabErr) {
                 const msg = `Could not read "${src.tab}": ${tabErr.message}`;
                 console.error(`   ❌ ${msg}`);
                 errors.push(msg);
+            }
+        }
+
+        // ── Step 1b: flush the accumulated clients into the DB ──
+        console.log(`   💾 Writing ${accumulated.size} unique client(s) to DB…`);
+
+        for (const item of accumulated.values()) {
+            const { record, pendingEndDate, renewalNorm } = item;
+
+            // Skip if already renewed for this exact date (existing guard)
+            if (pendingEndDate && renewalNorm) {
+                if (await alreadyRenewed(record.account_number, renewalNorm)) {
+                    console.log(`   ⏭️  Skipping ${record.account_number}: already renewed on ${renewalNorm}`);
+                    skippedAlreadyRenewed++;
+                    skipped++;
+                    continue;
+                }
+            }
+
+            try {
+                const result = await pool.query(
+                    `INSERT INTO clients
+                        (account_number, name, phone, email, address, plan, price, start_date, end_date, pending_end_date)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                     ON CONFLICT (account_number)
+                     DO UPDATE SET
+                        name    = EXCLUDED.name,
+                        phone   = EXCLUDED.phone,
+                        email   = EXCLUDED.email,
+                        address = EXCLUDED.address,
+                        plan    = EXCLUDED.plan,
+                        price   = EXCLUDED.price,
+
+                        start_date = CASE
+                            WHEN clients.end_date IS NOT NULL
+                                 AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
+                                 AND EXCLUDED.pending_end_date = TRUE
+                                THEN clients.start_date
+                            WHEN EXCLUDED.pending_end_date = TRUE
+                                THEN EXCLUDED.start_date
+                            ELSE clients.start_date
+                        END,
+                        end_date = CASE
+                            WHEN clients.end_date IS NOT NULL
+                                 AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
+                                 AND EXCLUDED.pending_end_date = TRUE
+                                THEN clients.end_date
+                            WHEN EXCLUDED.pending_end_date = TRUE
+                                THEN NULL
+                            ELSE clients.end_date
+                        END,
+                        pending_end_date = CASE
+                            WHEN clients.end_date IS NOT NULL
+                                 AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
+                                 AND EXCLUDED.pending_end_date = TRUE
+                                THEN FALSE
+                            WHEN EXCLUDED.pending_end_date = TRUE
+                                THEN TRUE
+                            ELSE clients.pending_end_date
+                        END
+                     RETURNING (xmax = 0) AS inserted, id, pending_end_date`,
+                    [
+                        record.account_number,
+                        record.name,
+                        record.phone,
+                        record.email || null,
+                        record.address,
+                        record.plan,
+                        record.price,
+                        record.start_date,
+                        record.end_date,
+                        pendingEndDate,
+                    ]
+                );
+
+                if (result.rows[0].inserted) inserted++;
+                else updated++;
+                if (pendingEndDate && result.rows[0].pending_end_date === true) movedToPending++;
+
+                // Log successful sheet renewals so later syncs can recognize them.
+                if (pendingEndDate && renewalNorm && !result.rows[0].inserted &&
+                    result.rows[0].pending_end_date === true) {
+                    await pool.query(
+                        `INSERT INTO renewal_history
+                            (account_number, client_name, plan, type, previous_end_date, new_end_date)
+                         VALUES ($1, $2, $3, 'renewal', NULL, $4)`,
+                        [record.account_number, record.name, record.plan, renewalNorm]
+                    );
+                }
+            } catch (rowErr) {
+                const msg = `(${record.account_number}): ${rowErr.message}`;
+                console.error(`   ❌ ${msg}`);
+                errors.push(msg);
+                skipped++;
             }
         }
 
