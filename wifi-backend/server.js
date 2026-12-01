@@ -678,6 +678,7 @@ async function syncFromGoogleSheet() {
         // ── Track every account_number found in ANY synced tab ──
         // We use a Set so duplicates across tabs don't matter.
         const sheetAccounts = new Set();
+        const renewalAccounts = new Set();
 
         for (const src of SOURCES) {
             if (!src.id) {
@@ -772,6 +773,7 @@ async function syncFromGoogleSheet() {
                         skipped++;
                         continue;
                     }
+                    if (renewalNorm) renewalAccounts.add(String(account_number).toUpperCase());
 
                     try {
                         const result = await pool.query(
@@ -786,15 +788,19 @@ async function syncFromGoogleSheet() {
                                 address = EXCLUDED.address,
                                 plan = EXCLUDED.plan,
                                 price = EXCLUDED.price,
+                                -- Preserve manual renewals; only sheet renewal dates move clients to pending.
                                 start_date = CASE
+                                    WHEN clients.end_date IS NOT NULL THEN clients.start_date
                                     WHEN EXCLUDED.pending_end_date = TRUE THEN EXCLUDED.start_date
                                     ELSE clients.start_date
                                 END,
                                 end_date = CASE
+                                    WHEN clients.end_date IS NOT NULL THEN clients.end_date
                                     WHEN EXCLUDED.pending_end_date = TRUE THEN NULL
                                     ELSE clients.end_date
                                 END,
                                 pending_end_date = CASE
+                                    WHEN clients.end_date IS NOT NULL THEN FALSE
                                     WHEN EXCLUDED.pending_end_date = TRUE THEN TRUE
                                     ELSE clients.pending_end_date
                                 END
@@ -877,10 +883,20 @@ async function syncFromGoogleSheet() {
             console.warn('      (Prevents accidental data wipe when the sheet is unreachable.)');
         }
 
+        let skippedRenewals = 0;
+        for (const acc of renewalAccounts) {
+            const r = await pool.query(
+                'SELECT 1 FROM clients WHERE UPPER(account_number) = $1 AND end_date IS NOT NULL',
+                [acc]
+            );
+            if (r.rows.length) skippedRenewals++;
+        }
+        console.log(`   ℹ️  ${skippedRenewals} client(s) had an end_date in the app — renewal date from sheet was ignored.`);
+
         console.log(`✅ Sync complete: ${inserted} inserted, ${updated} updated, ${deleted} deleted, ${skipped} skipped`);
         await setLastSyncNow();
         pushNotification('sync', { inserted, updated, deleted });
-        return { success: true, inserted, updated, deleted, skipped, errors };
+        return { success: true, inserted, updated, deleted, skipped, skippedRenewals, errors };
     } catch (err) {
         console.error('❌ Sync failed:', err.message);
         throw err;
