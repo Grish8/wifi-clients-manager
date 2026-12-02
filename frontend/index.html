@@ -1146,12 +1146,21 @@ function toYMD(dateOrStr){
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
 function normalizeClient(row){
+  const bool = v => v === true || v === 't' || v === 'true' || v === 1 || v === '1';
   return {
-    id:row.id, accountNumber:row.account_number, name:row.name, phone:row.phone,
-    email:row.email||'', address:row.address||'', plan:row.plan, price:row.price,
-    startDate:toYMD(row.start_date), endDate:row.end_date?toYMD(row.end_date):'',
-    pendingEndDate:row.pending_end_date===true, messageSent:row.message_sent===true,
-    wifiDisabled:row.wifi_disabled===true
+    id: row.id,
+    accountNumber: row.account_number,
+    name: row.name,
+    phone: row.phone,
+    email: row.email || '',
+    address: row.address || '',
+    plan: row.plan,
+    price: row.price,
+    startDate: toYMD(row.start_date),
+    endDate: row.end_date ? toYMD(row.end_date) : '',
+    pendingEndDate: bool(row.pending_end_date),
+    messageSent: bool(row.message_sent),
+    wifiDisabled: bool(row.wifi_disabled),
   };
 }
 async function loadClients(){
@@ -1233,33 +1242,28 @@ function calculateDaysLeft(endDate){
   return Math.ceil((end-getToday())/(1000*60*60*24));
 }
 function getClientStatus(c){
-  if(c.pendingEndDate || !c.endDate) return 'pending';
+  if (c.pendingEndDate === true) return 'pending';
+  if (!c.endDate) return 'pending';
   const d=calculateDaysLeft(c.endDate);
   if(d<0) return 'expired';
   if(d<=7) return 'expiring';
   return 'active';
 }
-function getActiveClients(){ return clients.filter(c=>!c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate)>=0); }
-function getExpiredClients(){ return clients.filter(c=>!c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate)<0); }
-function getExpiringSoonClients(){ return clients.filter(c=>{ if(c.pendingEndDate||!c.endDate) return false; const d=calculateDaysLeft(c.endDate); return d>=0&&d<=7; }); }
-function getPendingClients(){
-  return clients.filter(c=>{
-    if (c.pendingEndDate !== true) return false;
-
-    // Hide if this client has already been renewed for the same
-    // renewal date that sits in startDate (what the sheet populated).
-    // We compare against startDate because that's what the sync writes
-    // into renewal_history.new_end_date when it triggers the move.
-    const alreadyLogged = renewalHistory.some(h =>
-      h.type === 'renewal' &&
-      h.account_number === c.accountNumber &&
-      h.new_end_date &&
-      toYMD(h.new_end_date) === c.startDate
-    );
-    if (alreadyLogged) return false;
-
-    return true;
+function getActiveClients(){
+  return clients.filter(c => !c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate) >= 0);
+}
+function getExpiredClients(){
+  return clients.filter(c => !c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate) < 0);
+}
+function getExpiringSoonClients(){
+  return clients.filter(c => {
+    if (c.pendingEndDate || !c.endDate) return false;
+    const d = calculateDaysLeft(c.endDate);
+    return d >= 0 && d <= 7;
   });
+}
+function getPendingClients(){
+  return clients.filter(c => c.pendingEndDate === true);
 }
 
 function formatDate(ds){
