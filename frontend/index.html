@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>WiFi Clients Manager</title>
 <style>
+.cell-name b, .cell-name small,
+.table-card td, .modal, .modal * { word-break: break-word; overflow-wrap: anywhere; }
 :root{
   --navy:#0F1B33; --navy-2:#152344;
   --blue:#2563EB; --blue-600:#1D4ED8; --blue-50:#EFF4FF;
@@ -468,6 +470,129 @@ tr.suspended-row{background:#F5F3FF}
 }
 
 .mobile-sync-line{display:none}
+
+/* =====================================================
+   MOBILE RESPONSIVE FIXES — cards instead of squashed tables
+   ===================================================== */
+@media (max-width: 640px) {
+
+  /* ---- kill horizontal overflow globally ---- */
+  html, body { overflow-x: hidden; }
+  .content { overflow-x: hidden; }
+  .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* ---- convert every data table into stacked cards ---- */
+  .table-card table { display: block; width: 100%; }
+  .table-card thead { display: none; }
+  .table-card tbody { display: block; }
+  .table-card tbody tr {
+    display: block;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    margin: 10px 14px;
+    padding: 12px 14px;
+    box-shadow: 0 1px 2px rgba(16,24,40,.04);
+  }
+  .table-card tbody tr:hover { background: #fff; }
+  .table-card tbody td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    width: auto;
+    padding: 6px 0;
+    border: none;
+    font-size: .86rem;
+    line-height: 1.35;
+    word-break: break-word;
+  }
+  .table-card tbody td::before {
+    content: attr(data-label);
+    flex: 0 0 42%;
+    font-size: .68rem;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+    padding-top: 1px;
+  }
+  .table-card tbody td:not([data-label])::before { content: ""; flex: 0 0 42%; }
+  .table-card tbody td:first-child { padding-top: 0; }
+  .table-card tbody td:last-child { padding-bottom: 0; }
+
+  /* Name cell: remove the extra small line stacking issue */
+  .cell-name { display: flex; flex-direction: column; gap: 2px; text-align: right; }
+  .cell-name b { font-size: .92rem; }
+  .cell-name small { font-size: .7rem; }
+
+  /* Action row: full width, evenly spaced buttons */
+  .table-card tbody td .row-actions { justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
+
+  /* Empty state inside table */
+  .table-card tbody tr td[colspan] { display: block; text-align: center; }
+  .table-card tbody tr td[colspan]::before { content: ""; }
+
+  /* "No data" empty-state blocks that sit outside the table */
+  .empty-state { padding: 30px 18px; }
+
+  /* ---- table-card footers ---- */
+  .tc-foot { flex-wrap: wrap; gap: 6px; padding: 10px 14px; font-size: .74rem; }
+
+  /* ---- modals: full-width bottom sheet, scrollable ---- */
+  .modal-overlay {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .modal {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 90vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 18px 18px 0 0 !important;
+    padding: 22px 18px 26px !important;
+  }
+  .modal h2 { font-size: 1.05rem; }
+  .modal .modal-subtitle { font-size: .78rem; }
+
+  /* Client details grid → single column on phones */
+  #cdGrid { grid-template-columns: 1fr !important; gap: 10px 0 !important; }
+  #cdChips { gap: 6px !important; }
+
+  /* Suspend modal checkbox label wraps nicely */
+  #suspendModal label[style*="inline-flex"] { align-items: flex-start; }
+
+  /* ---- KPI / dashboard tweaks already exist — add safe wrap ---- */
+  .kpi .num { font-size: 1.6rem; }
+  .kpi .sub { white-space: normal; }
+
+  /* ---- toolbar inside tabs: stack search + select ---- */
+  .toolbar { gap: 8px; }
+  .toolbar .search { min-width: 0; flex: 1 1 100%; }
+  .toolbar select { flex: 1 1 100%; }
+
+  /* ---- page-head: keep buttons visible on mobile ---- */
+  .page-head .range-chip { display: inline-flex; }
+  .page-head { gap: 10px; }
+
+  /* ---- mobile search results ---- */
+  .ms-result .nm { font-size: .95rem; }
+  .ms-result .acc-plan { font-size: .74rem; }
+
+  /* ---- notification panel: full-width, scrolls ---- */
+  .notif-panel {
+    position: fixed;
+    top: 62px;
+    right: 8px;
+    left: 8px;
+    width: auto;
+    max-height: 70vh;
+  }
+
+  /* ---- history summary stats: wrap ---- */
+  .sync-stats { flex-wrap: wrap; gap: 14px; }
+}
 </style>
 </head>
 <body>
@@ -1316,6 +1441,8 @@ async function loadClients(){
     }
     if(lastGlobalSearch.query) runGlobalSearch();
     refreshNotifications();
+    // apply labels to all visible tables
+    document.querySelectorAll('.table-card table').forEach(applyMobileLabels);
   }catch(err){
     console.error('loadClients:',err); setConnectionStatus(false);
     const c=document.getElementById('alertsContainer');
@@ -1448,6 +1575,23 @@ function statusChip(c){
 function nameCell(c,q){
   const display = q ? highlight(c.name,q) : escapeHtml(c.name);
   return `<td><div class="cell-name"><b style="cursor:pointer" title="View details" onclick="openClientDetails('${c.id}')">${display}</b><small>${escapeHtml(c.accountNumber)}</small></div></td>`;
+}
+/* =========================================================
+   MOBILE CARD LABELS
+   Labels each <td> from its table's <thead> so mobile cards
+   show "Phone 0712..." instead of just "0712...".
+   ========================================================= */
+function applyMobileLabels(table){
+  if (!table) return;
+  const heads = Array.from(table.querySelectorAll('thead th')).map(th => th.textContent.trim());
+  table.querySelectorAll('tbody tr').forEach(tr => {
+    Array.from(tr.children).forEach((td, i) => {
+      if (td.hasAttribute('colspan')) return;
+      if (!td.hasAttribute('data-label')) {
+        td.setAttribute('data-label', heads[i] || '');
+      }
+    });
+  });
 }
 function rowActions(c){
   const st=getClientStatus(c);
@@ -1648,6 +1792,7 @@ function renderSuspendedClients(){
       <td>${rowActions(c)}</td>
     </tr>`;
   }).join('');
+  applyMobileLabels(table);
 }
 
 /* RENDER ENDED SUSPENSION TAB */
@@ -1675,6 +1820,7 @@ function renderEndedSuspensionClients(){
       <td><button class="link-renew" onclick="endSuspension('${c.id}')">End Suspension</button></td>
     </tr>`;
   }).join('');
+  applyMobileLabels(table);
 }
 
 function jumpToSuspended(id){
@@ -1796,6 +1942,8 @@ function updateStats(){
     if(expiredList.length>0) ac.innerHTML+=`<div class="alert alert-success">ℹ️ <b>${expiredList.length}</b> client${expiredList.length>1?'s':''} have expired.</div>`;
   }
   if(currentFilter) renderFilterPanel(currentFilter);
+  // apply labels to all visible tables
+  document.querySelectorAll('.table-card table').forEach(applyMobileLabels);
 }
 
 function renderExpiringMobile(list){
@@ -1878,6 +2026,7 @@ function showSearchResults(filtered,q){
       <td>${statusChip(c)}</td>
       <td>${rowActions(c)}</td>
     </tr>`).join('');
+  applyMobileLabels(document.getElementById('filterTableBody').closest('table'));
   panel.scrollIntoView({behavior:'smooth'});
 }
 
@@ -2020,6 +2169,7 @@ function renderFilterPanel(type){
   if(list.length===0){ tbody.innerHTML=''; table.style.display='none'; empty.style.display='block'; return; }
   table.style.display='table'; empty.style.display='none';
   tbody.innerHTML=list.map(rowFn).join('');
+  applyMobileLabels(table);
 }
 
 /* RENDER ACTIVE / EXPIRED / PENDING / HISTORY */
@@ -2048,6 +2198,7 @@ function renderActiveClients(){
       <td>${statusChip(c)}</td>
       <td>${rowActions(c)}</td>
     </tr>`).join('');
+  applyMobileLabels(table);
 }
 function renderExpiredClients(){
   const q=(document.getElementById('searchExpired').value||'').toLowerCase();
@@ -2061,6 +2212,7 @@ function renderExpiredClients(){
     const d=Math.abs(calculateDaysLeft(c.endDate));
     return `<tr class="${c.wifiDisabled?'disabled-row':''}" data-client-id="${c.id}">${nameCell(c)}<td>${escapeHtml(c.phone)}</td><td>${escapeHtml(c.plan)}</td><td>${shortDate(c.endDate)}</td><td><span class="chip expired">${d} day${d!==1?'s':''} ago</span></td><td>${wifiDisabledCheckbox(c)}</td><td>${rowActions(c)}</td></tr>`;
   }).join('');
+  applyMobileLabels(table);
 }
 function renderPendingClients(){
   const q=(document.getElementById('searchPending').value||'').toLowerCase();
@@ -2079,6 +2231,7 @@ function renderPendingClients(){
       <td><span class="chip pending">Not set</span></td>
       <td>${rowActions(c)}</td>
     </tr>`).join('');
+  applyMobileLabels(table);
 }
 async function recordHistory(entry){ try{ await fetch(HISTORY_API_URL,{method:'POST',headers:authHeaders(),body:JSON.stringify(entry)}); }catch(e){} }
 async function loadHistory(){ try{ const r=await fetch(HISTORY_API_URL); renewalHistory = r.ok ? await r.json() : []; }catch(e){ renewalHistory=[]; } }
@@ -2112,6 +2265,7 @@ async function renderHistory(){
       <td><button class="icon-action red" onclick="deleteHistoryEntry('${h.id}')">🗑</button></td>
     </tr>`;
   }).join('');
+  applyMobileLabels(table);
 }
 async function deleteHistoryEntry(id){ if(!confirm('Delete this history record?')) return; try{ await fetch(`${HISTORY_API_URL}/${id}`,{method:'DELETE'}); }catch(e){} await renderHistory(); }
 async function clearAllHistory(){ if(!confirm('⚠️ Delete ALL renewal history? This cannot be undone.')) return; try{ await fetch(HISTORY_API_URL,{method:'DELETE'}); }catch(e){} await renderHistory(); }
