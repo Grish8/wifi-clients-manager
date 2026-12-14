@@ -754,7 +754,7 @@ tr.suspended-row{background:#F5F3FF}
           <div class="table-card">
             <div class="tc-head">
               <div><h3>Active subscribers <span class="acct" id="activeCountLabel">0</span></h3><p>All active subscriptions, with the details that matter.</p></div>
-              <button class="btn-outline-sm" onclick="exportCSV()">⬇ Export CSV</button>
+              <button class="btn-outline-sm" onclick="exportCSV()">⬇ Export PDF</button>
             </div>
             <div style="padding:14px 18px">
               <div class="toolbar">
@@ -781,7 +781,7 @@ tr.suspended-row{background:#F5F3FF}
           <div class="page-head">
             <div><h1>Suspended Clients</h1><p>Clients whose service is temporarily paused. They will not appear in Active Clients until the suspension ends.</p></div>
             <div class="spacer"></div>
-            <button class="btn-outline-sm" onclick="exportSuspendedCSV()">⬇ Export CSV</button>
+            <button class="btn-outline-sm" onclick="exportSuspendedCSV()">⬇ Export PDF</button>
           </div>
           <div class="alert alert-suspended">⏸ <b>Suspension active.</b> A client returns automatically to <b>Ended Suspension</b> once their suspension end date passes. Leave the end date blank to keep them suspended until you end it manually.</div>
           <div class="table-card">
@@ -939,6 +939,27 @@ tr.suspended-row{background:#F5F3FF}
   </div>
 </div>
 
+<!-- CLIENT DETAILS MODAL -->
+<div id="clientDetailsModal" class="modal-overlay" onclick="closeClientDetails(event)">
+  <div class="modal" onclick="event.stopPropagation()" style="max-width:520px">
+    <button class="modal-close" onclick="closeClientDetails()">✕</button>
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:4px">
+      <div id="cdAvatar" style="width:44px;height:44px;border-radius:12px;background:var(--blue-50);color:var(--blue);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.05rem">?</div>
+      <div>
+        <h2 id="cdName" style="font-size:1.15rem;margin:0">—</h2>
+        <p class="modal-subtitle" id="cdAccount" style="margin:2px 0 0">—</p>
+      </div>
+    </div>
+    <div id="cdChips" style="margin:12px 0 16px;display:flex;gap:6px;flex-wrap:wrap"></div>
+    <div id="cdGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:12px 16px"></div>
+    <div id="cdSuspension" style="margin-top:14px;display:none"></div>
+    <div class="modal-actions" style="margin-top:18px">
+      <button type="button" class="btn btn-secondary" onclick="closeClientDetails()">Close</button>
+      <button type="button" class="btn btn-primary" style="box-shadow:none" id="cdEditBtn">✎ Edit client</button>
+    </div>
+  </div>
+</div>
+
 <div id="loadingOverlay" class="loading-overlay"><div class="spinner"></div><span>Working…</span></div>
 
 <!-- MOBILE SEARCH OVERLAY -->
@@ -958,6 +979,9 @@ tr.suspended-row{background:#F5F3FF}
   </div>
 </div>
 
+<!-- PDF export libs -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script>
 /* =========================================================
    CONFIG
@@ -1188,7 +1212,7 @@ function openChangePasswordModal(){
 }
 function closeChangePasswordModal(e){ if(e && e.target!==e.currentTarget) return; document.getElementById('changePasswordModal').classList.remove('active'); }
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){ closeChangePasswordModal(); toggleSidebar(false); document.getElementById('notifPanel').classList.remove('open'); closeSuspendModal(); }
+  if(e.key==='Escape'){ closeChangePasswordModal(); toggleSidebar(false); document.getElementById('notifPanel').classList.remove('open'); closeSuspendModal(); closeClientDetails(); }
   if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k'){ e.preventDefault(); document.getElementById('globalSearch').focus(); }
 });
 function calculateStrength(p){ let s=0; if(!p) return 0; if(p.length>=8) s++; if(p.length>=12) s++; if(/[a-z]/.test(p)&&/[A-Z]/.test(p)) s++; if(/\d/.test(p)) s++; if(/[^a-zA-Z0-9]/.test(p)) s++; return Math.min(4,Math.max(0,s-1)); }
@@ -1421,7 +1445,10 @@ function statusChip(c){
   if(st==='expiring') return '<span class="chip expiring">Expiring soon</span>';
   return '<span class="chip expired">Expired</span>';
 }
-function nameCell(c,q){ return `<td><div class="cell-name"><b>${q?highlight(c.name,q):escapeHtml(c.name)}</b><small>${escapeHtml(c.accountNumber)}</small></div></td>`; }
+function nameCell(c,q){
+  const display = q ? highlight(c.name,q) : escapeHtml(c.name);
+  return `<td><div class="cell-name"><b style="cursor:pointer" title="View details" onclick="openClientDetails('${c.id}')">${display}</b><small>${escapeHtml(c.accountNumber)}</small></div></td>`;
+}
 function rowActions(c){
   const st=getClientStatus(c);
   const suspendBtn = c.suspended
@@ -1479,6 +1506,90 @@ function closeSuspendModal(e){
   if(e && e.target!==e.currentTarget) return;
   document.getElementById('suspendModal').classList.remove('active');
   suspendTargetId=null;
+}
+/* =========================================================
+   CLIENT DETAILS MODAL
+   ========================================================= */
+function openClientDetails(id){
+  const c = clients.find(x => String(x.id) === String(id));
+  if (!c) return;
+
+  // Avatar initial
+  document.getElementById('cdAvatar').textContent = (c.name || '?').trim().charAt(0).toUpperCase();
+  document.getElementById('cdName').textContent = c.name || '—';
+  document.getElementById('cdAccount').textContent = `${c.accountNumber || '—'} · ${c.plan || '—'}`;
+
+  // Status chips
+  const chips = [statusChip(c)];
+  if (c.pendingEndDate) chips.push('<span class="chip pending">Pending end date</span>');
+  if (c.messageSent) chips.push('<span class="chip active">Message sent</span>');
+  if (c.wifiDisabled) chips.push('<span class="chip expired">WiFi disabled</span>');
+  document.getElementById('cdChips').innerHTML = chips.join('');
+
+  // Detail grid
+  const rows = [
+    ['Phone',      c.phone || '—'],
+    ['Email',      c.email || '—'],
+    ['Location',   c.address || '—'],
+    ['Plan',       c.plan || '—'],
+    ['Price',      c.price != null ? `Ksh ${Number(c.price).toLocaleString()}` : '—'],
+    ['Start date', c.startDate ? formatDate(c.startDate) : '—'],
+    ['End date',   c.endDate ? formatDate(c.endDate) : (c.pendingEndDate ? 'Pending' : '—')],
+    ['Days left',  (() => {
+        if (!c.endDate) return '—';
+        const d = calculateDaysLeft(c.endDate);
+        if (d === null) return '—';
+        if (d < 0) return `${Math.abs(d)} day${Math.abs(d)!==1?'s':''} ago`;
+        return `${d} day${d!==1?'s':''}`;
+      })()],
+    ['Account #',  c.accountNumber || '—'],
+    ['Client ID',  `#${c.id}`],
+  ];
+
+  document.getElementById('cdGrid').innerHTML = rows.map(([k,v]) => `
+    <div>
+      <div style="font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:600">${k}</div>
+      <div style="font-size:.88rem;color:var(--ink);margin-top:2px;word-break:break-word">${escapeHtml(String(v))}</div>
+    </div>
+  `).join('');
+
+  // Suspension block (only if suspended)
+  const sus = document.getElementById('cdSuspension');
+  if (c.suspended) {
+    const susRows = [
+      ['Suspended on', c.suspensionStartDate ? formatDate(c.suspensionStartDate) : '—'],
+      ['Suspension end', c.suspensionEndDate ? formatDate(c.suspensionEndDate) : 'Indefinite'],
+      ['Router disabled', c.suspensionRouterDisabled ? 'Yes' : 'No'],
+      ['Suspension status', isSuspensionOver(c) ? 'Ended — ready to resume' : 'Active'],
+    ];
+    sus.style.display = 'block';
+    sus.innerHTML = `
+      <div style="background:var(--purple-50);border:1px solid var(--purple-line);border-radius:10px;padding:12px 14px">
+        <div style="font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:#6D28D9;font-weight:700;margin-bottom:8px">⏸ Suspension</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px 14px">
+          ${susRows.map(([k,v]) => `
+            <div>
+              <div style="font-size:.66rem;letter-spacing:.06em;text-transform:uppercase;color:#7C3AED;font-weight:600">${k}</div>
+              <div style="font-size:.84rem;color:#4C1D95;margin-top:2px">${escapeHtml(String(v))}</div>
+            </div>`).join('')}
+        </div>
+      </div>`;
+  } else {
+    sus.style.display = 'none';
+    sus.innerHTML = '';
+  }
+
+  // Edit button
+  document.getElementById('cdEditBtn').onclick = () => {
+    closeClientDetails();
+    editClient(c.id);
+  };
+
+  document.getElementById('clientDetailsModal').classList.add('active');
+}
+function closeClientDetails(e){
+  if (e && e.target !== e.currentTarget) return;
+  document.getElementById('clientDetailsModal').classList.remove('active');
 }
 document.getElementById('suspendForm').addEventListener('submit', async e=>{
   e.preventDefault();
@@ -1827,7 +1938,7 @@ function runMobileSearch(){
     if(st==='expiring') expNote=` · in ${d} day${d!==1?'s':''}`;
     else if(st==='expired') expNote=` · ${Math.abs(d)} day${Math.abs(d)!==1?'s':''} ago`;
     else if(st==='suspended') expNote=' · suspended';
-    return `<div class="ms-result" onclick="jumpToClient('${c.id}')">
+    return `<div class="ms-result" onclick="openClientDetails('${c.id}')">
       <div class="nm">${highlight(c.name,q)}</div>
       <span class="chip ${st==='suspended'?'suspended':st==='pending'?'pending':st==='active'?'active':st==='expiring'?'expiring':'expired'}">
         ${st==='suspended'?'Suspended':st==='pending'?'Pending':st==='active'?'Active':st==='expiring'?'Expiring':'Expired'}
@@ -2125,18 +2236,78 @@ function editClient(id){
   };
 }
 
-/* EXPORT CSV */
-function exportCSV(){
-  const rows=getActiveClients();
-  const header=['Account Number','Name','Phone','Email','Plan','Price','Start Date','End Date'];
-  const csv=[header.join(',')].concat(rows.map(c=>[c.accountNumber,c.name,c.phone,c.email,c.plan,c.price,c.startDate,c.endDate].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','))).join('\n');
-  downloadCSV(csv,'active_clients.csv');
+/* =========================================================
+   PDF EXPORT
+   ========================================================= */
+function _buildPdf(doc, title, head, rows, filename){
+  // Header band
+  const pageW = doc.internal.pageSize.getWidth();
+  doc.setFillColor(37, 99, 235);
+  doc.rect(0, 0, pageW, 26, 'F');
+  doc.setTextColor(255,255,255);
+  doc.setFontSize(14);
+  doc.setFont(undefined, 'bold');
+  doc.text('WiFi Clients Manager', 14, 12);
+  doc.setFontSize(9);
+  doc.setFont(undefined, 'normal');
+  doc.text(`${title} — generated ${new Date().toLocaleString()}`, 14, 19);
+
+  doc.setTextColor(15, 23, 42);
+  doc.setFontSize(11);
+  doc.setFont(undefined, 'bold');
+  doc.text(title, 14, 36);
+
+  doc.autoTable({
+    head: [head],
+    body: rows,
+    startY: 42,
+    styles: { fontSize: 8, cellPadding: 3, overflow: 'linebreak' },
+    headStyles: { fillColor: [37, 99, 235], textColor: 255, fontStyle: 'bold' },
+    alternateRowStyles: { fillColor: [247, 249, 252] },
+    margin: { left: 14, right: 14 },
+    didDrawPage: (data) => {
+      const pageH = doc.internal.pageSize.getHeight();
+      doc.setFontSize(8);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`Page ${data.pageNumber}`, pageW - 24, pageH - 8);
+      doc.text('WiFi Clients Manager', 14, pageH - 8);
+    }
+  });
+  doc.save(filename);
 }
-function exportSuspendedCSV(){
-  const rows=getSuspendedClients();
-  const header=['Account Number','Name','Phone','Plan','Start Date','End Date','Suspended On','Suspension End Date','Router Disabled'];
-  const csv=[header.join(',')].concat(rows.map(c=>[c.accountNumber,c.name,c.phone,c.plan,c.startDate,c.endDate,c.suspensionStartDate,c.suspensionEndDate,c.suspensionRouterDisabled].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','))).join('\n');
-  downloadCSV(csv,'suspended_clients.csv');
+
+function exportCSV(){                 // name kept so existing buttons still work
+  const rows = getActiveClients();
+  if (rows.length === 0){ alert('No active clients to export.'); return; }
+  const head = ['Account #','Name','Phone','Email','Plan','Price (Ksh)','Start','End'];
+  const body = rows.map(c => [
+    c.accountNumber || '', c.name || '', c.phone || '', c.email || '',
+    c.plan || '', c.price != null ? Number(c.price).toLocaleString() : '',
+    c.startDate || '', c.endDate || ''
+  ]);
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  _buildPdf(doc, 'Active Clients', head, body, 'active_clients.pdf');
+}
+
+function exportSuspendedCSV(){        // name kept so existing buttons still work
+  const rows = getSuspendedClients();
+  if (rows.length === 0){ alert('No suspended clients to export.'); return; }
+  const head = ['Account #','Name','Phone','Plan','Start','End','Suspended on','Suspension end','Router disabled','Remaining days'];
+  const body = rows.map(c => {
+    const rem = calculateDaysLeft(c.endDate);
+    return [
+      c.accountNumber || '', c.name || '', c.phone || '', c.plan || '',
+      c.startDate || '', c.endDate || '',
+      c.suspensionStartDate || '',
+      c.suspensionEndDate || 'Indefinite',
+      c.suspensionRouterDisabled ? 'Yes' : 'No',
+      rem === null ? '—' : (rem >= 0 ? `${rem} day${rem!==1?'s':''}` : 'Expired')
+    ];
+  });
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  _buildPdf(doc, 'Suspended Clients', head, body, 'suspended_clients.pdf');
 }
 function downloadCSV(content,filename){
   const blob=new Blob([content],{type:'text/csv;charset=utf-8;'});
