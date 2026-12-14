@@ -113,6 +113,12 @@ async function alreadyRenewed(account_number, renewalDateYMD) {
         await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS message_sent BOOLEAN DEFAULT FALSE;`);
         await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS wifi_disabled BOOLEAN DEFAULT FALSE;`);
 
+        // 🆕 SUSPENSION — new columns
+        await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS suspended BOOLEAN DEFAULT FALSE;`);
+        await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS suspension_start_date DATE;`);
+        await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS suspension_end_date DATE;`);
+        await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS suspension_router_disabled BOOLEAN DEFAULT FALSE;`);
+
         await pool.query(`
             CREATE TABLE IF NOT EXISTS renewal_history (
                 id SERIAL PRIMARY KEY,
@@ -321,6 +327,7 @@ async function scanExpiryNotifications() {
               LEFT JOIN notified_clients n USING (account_number)
              WHERE c.end_date IS NOT NULL
                AND c.pending_end_date = FALSE
+               AND c.suspended = FALSE          -- 🆕 SUSPENSION: don't notify suspended clients
         `);
 
         const today = new Date();
@@ -365,8 +372,8 @@ async function scanExpiryNotifications() {
 // =====================================================
 // CLASSIFY NEW/EDITED CLIENT → expiring / expired notifications
 // =====================================================
-function classifyClientNotification(account_number, name, end_date, pending_end_date) {
-    if (pending_end_date === true || !end_date) return;
+function classifyClientNotification(account_number, name, end_date, pending_end_date, suspended) {
+    if (pending_end_date === true || suspended === true || !end_date) return;
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
@@ -447,7 +454,7 @@ app.post('/api/clients', async (req, res) => {
         );
         console.log(`✅ Added client: ${name} (${account_number})`);
         pushNotification('client_added', { name, account_number, plan });
-        classifyClientNotification(account_number, name, end_date, false);
+        classifyClientNotification(account_number, name, end_date, false, false);
         res.status(201).json(result.rows[0]);
     } catch (err) {
         if (err.code === '23505') return res.status(400).json({ error: 'Account number already exists' });
@@ -463,13 +470,14 @@ app.put('/api/clients/:id', async (req, res) => {
     }
     try {
         const current = await pool.query(
-            'SELECT end_date, pending_end_date FROM clients WHERE id = $1',
+            'SELECT end_date, pending_end_date, suspended FROM clients WHERE id = $1',
             [id]
         );
         if (current.rows.length === 0) return res.status(404).json({ error: 'Client not found' });
 
         const previousEndDate = current.rows[0].end_date;
         const wasPending = current.rows[0].pending_end_date === true;
+        const wasSuspended = current.rows[0].suspended === true;
 
         const result = await pool.query(
             `UPDATE clients SET
@@ -492,7 +500,7 @@ app.put('/api/clients/:id', async (req, res) => {
 
         console.log(`✅ Updated client: ${name} (${account_number})`);
         pushNotification('client_updated', { name, account_number, plan });
-        classifyClientNotification(account_number, name, end_date, result.rows[0].pending_end_date);
+        classifyClientNotification(account_number, name, end_date, result.rows[0].pending_end_date, wasSuspended);
         res.json({
             ...result.rows[0],
             _previous_end_date: previousEndDate,
@@ -509,7 +517,7 @@ app.put('/api/clients/:id', async (req, res) => {
 // =====================================================
 app.post('/api/clients/:id/toggle-message-sent', requireAuth, async (req, res) => {
     const { id } = req.params;
-    const { value } = req.body; // boolean
+    const { value } = req.body;
     try {
         const result = await pool.query(
             `UPDATE clients SET message_sent = $1 WHERE id = $2 RETURNING *`,
@@ -528,7 +536,7 @@ app.post('/api/clients/:id/toggle-message-sent', requireAuth, async (req, res) =
 // =====================================================
 app.post('/api/clients/:id/toggle-wifi-disabled', requireAuth, async (req, res) => {
     const { id } = req.params;
-    const { value } = req.body; // boolean
+    const { value } = req.body;
     try {
         const result = await pool.query(
             `UPDATE clients SET wifi_disabled = $1 WHERE id = $2 RETURNING *`,
@@ -543,18 +551,157 @@ app.post('/api/clients/:id/toggle-wifi-disabled', requireAuth, async (req, res) 
 });
 
 // =====================================================
+// 🆕 SUSPENSION ROUTES
+// =====================================================
+
+// ── Suspend a client ──────────────────────────────────
+app.post('/api/clients/:id/suspend', requireAuth, async (req, res) => {
+    const { id } = req.params;
+    const { suspension_start_date, suspension_end_date, suspension_router_disabled } = req.body;
+
+    if (!suspension_start_date) {
+        return res.status(400).json({ error: 'suspension_start_date is required' });
+    }
+    if (suspension_end_date && suspension_end_date < suspension_start_date) {
+        return res.status(400).json({ error: 'suspension_end_date cannot be before suspension_start_date' });
+    }
+
+    try {
+        const current = await pool.query(
+            'SELECT account_number, name, suspended FROM clients WHERE id = $1',
+            [id]
+        );
+        if (current.rows.length === 0) return res.status(404).json({ error: 'Client not found' });
+        if (current.rows[0].suspended === true) {
+            return res.status(409).json({ error: 'Client is already suspended' });
+        }
+
+        const result = await pool.query(
+            `UPDATE clients SET
+                suspended = TRUE,
+                suspension_start_date = $1,
+                suspension_end_date = $2,
+                suspension_router_disabled = $3
+             WHERE id = $4
+             RETURNING *`,
+            [
+                suspension_start_date,
+                suspension_end_date || null,
+                !!suspension_router_disabled,
+                id
+            ]
+        );
+        console.log(`⏸ Suspended: ${result.rows[0].name} (${result.rows[0].account_number})` +
+                    (suspension_end_date ? ` until ${suspension_end_date}` : ' (indefinite)'));
+        pushNotification('client_suspended', {
+            name: result.rows[0].name,
+            account_number: result.rows[0].account_number,
+            suspension_end_date: suspension_end_date || null
+        });
+        res.json(result.rows[0]);
+    } catch (err) {
+        sendDbError(res, err, 'Suspend');
+    }
+});
+
+// ── Toggle router-disabled flag while suspended ───────
+app.put('/api/clients/:id/suspend', requireAuth, async (req, res) => {
+    const { id } = req.params;
+    const { suspension_router_disabled } = req.body;
+    try {
+        const result = await pool.query(
+            `UPDATE clients SET suspension_router_disabled = $1
+             WHERE id = $2 AND suspended = TRUE
+             RETURNING *`,
+            [!!suspension_router_disabled, id]
+        );
+        if (result.rows.length === 0) {
+            return res.status(404).json({ error: 'Suspended client not found' });
+        }
+        console.log(`✅ Router-disabled=${!!suspension_router_disabled} for ${result.rows[0].account_number}`);
+        res.json(result.rows[0]);
+    } catch (err) {
+        sendDbError(res, err, 'Suspend router toggle');
+    }
+});
+
+// ── End suspension: resume remaining days from today ──
+app.post('/api/clients/:id/end-suspension', requireAuth, async (req, res) => {
+    const { id } = req.params;
+    const { new_end_date } = req.body;
+    if (!new_end_date) {
+        return res.status(400).json({ error: 'new_end_date is required' });
+    }
+    try {
+        const current = await pool.query(
+            'SELECT account_number, name, suspended, end_date FROM clients WHERE id = $1',
+            [id]
+        );
+        if (current.rows.length === 0) return res.status(404).json({ error: 'Client not found' });
+        if (current.rows[0].suspended !== true) {
+            return res.status(409).json({ error: 'Client is not currently suspended' });
+        }
+
+        const previousEndDate = current.rows[0].end_date;
+
+        const result = await pool.query(
+            `UPDATE clients SET
+                suspended = FALSE,
+                suspension_start_date = NULL,
+                suspension_end_date = NULL,
+                suspension_router_disabled = FALSE,
+                end_date = $1
+             WHERE id = $2
+             RETURNING *`,
+            [new_end_date, id]
+        );
+
+        // Log as a renewal in history so the end-date change is traceable
+        try {
+            await pool.query(
+                `INSERT INTO renewal_history
+                    (account_number, client_name, plan, type, previous_end_date, new_end_date)
+                 VALUES ($1, $2, $3, 'renewal', $4, $5)`,
+                [
+                    result.rows[0].account_number,
+                    result.rows[0].name,
+                    result.rows[0].plan,
+                    previousEndDate || null,
+                    new_end_date
+                ]
+            );
+        } catch (histErr) {
+            console.error('History log failed for end-suspension:', histErr.message);
+        }
+
+        console.log(`▶ Suspension ended: ${result.rows[0].name} (${result.rows[0].account_number}) → new end date ${new_end_date}`);
+        pushNotification('client_unsuspended', {
+            name: result.rows[0].name,
+            account_number: result.rows[0].account_number,
+            new_end_date
+        });
+        res.json(result.rows[0]);
+    } catch (err) {
+        sendDbError(res, err, 'End suspension');
+    }
+});
+
+// =====================================================
 // RESET TO PENDING (renewal date set, no end date)
 // =====================================================
 app.post('/api/clients/:id/reset-pending', requireAuth, async (req, res) => {
     const { id } = req.params;
-    const { start_date } = req.body; // optional new start date
+    const { start_date } = req.body;
     try {
         const cur = await pool.query(
-            'SELECT account_number, end_date FROM clients WHERE id = $1',
+            'SELECT account_number, end_date, suspended FROM clients WHERE id = $1',
             [id]
         );
         if (cur.rows.length === 0) {
             return res.status(404).json({ error: 'Client not found' });
+        }
+        if (cur.rows[0].suspended === true) {
+            return res.status(409).json({ error: 'Cannot reset a suspended client to pending. End the suspension first.' });
         }
         const { account_number } = cur.rows[0];
 
@@ -725,7 +872,6 @@ async function syncFromGoogleSheet() {
             console.log(`   📑 Found ${SOURCES.length} tab(s): ${titles.join(', ')}`);
         } catch (e) {
             console.error('   ❌ Could not list tabs:', e.message);
-            // Fall back to the two known tabs so sync doesn't break completely
             SOURCES = [
                 { id: process.env.GOOGLE_SHEET_ID, tab: 'OCTOBER-CONFG' },
                 { id: process.env.GOOGLE_SHEET_ID, tab: 'NOVEMBER-CONFIG' },
@@ -735,11 +881,7 @@ async function syncFromGoogleSheet() {
         let inserted = 0, updated = 0, skipped = 0, deleted = 0, skippedAlreadyRenewed = 0, movedToPending = 0;
         const errors = [];
 
-        // ── Track every account_number found in ANY synced tab ──
-        // We use a Set so duplicates across tabs don't matter.
         const sheetAccounts = new Set();
-        // Per-client accumulator — merges rows from multiple tabs
-        // key = ACCOUNT (upper-cased), value = { record, pendingEndDate, renewalNorm, startNorm, endNorm }
         const accumulated = new Map();
         const renewalAccounts = new Set();
 
@@ -850,8 +992,6 @@ async function syncFromGoogleSheet() {
                             endNorm,
                         });
                     } else {
-                        // Merge: prefer the row that actually has a renewal date.
-                        // If either has a renewal date, keep the renewal-date version.
                         if (pendingEndDate && !existing.pendingEndDate) {
                             accumulated.set(key, {
                                 record,
@@ -861,14 +1001,12 @@ async function syncFromGoogleSheet() {
                                 endNorm,
                             });
                         } else if (!pendingEndDate && existing.pendingEndDate) {
-                            // keep existing; optionally update non-date fields from the newer row
                             existing.record.phone = record.phone || existing.record.phone;
                             existing.record.email = record.email || existing.record.email;
                             existing.record.address = record.address || existing.record.address;
                             existing.record.plan = record.plan || existing.record.plan;
                             existing.record.price = record.price || existing.record.price;
                         } else {
-                            // Keep the existing date values and merge newer non-empty fields.
                             existing.record.phone = record.phone || existing.record.phone;
                             existing.record.email = record.email || existing.record.email;
                             existing.record.address = record.address || existing.record.address;
@@ -884,13 +1022,11 @@ async function syncFromGoogleSheet() {
             }
         }
 
-        // ── Step 1b: flush the accumulated clients into the DB ──
         console.log(`   💾 Writing ${accumulated.size} unique client(s) to DB…`);
 
         for (const item of accumulated.values()) {
             const { record, pendingEndDate, renewalNorm } = item;
 
-            // Skip if already renewed for this exact date (existing guard)
             if (pendingEndDate && renewalNorm) {
                 if (await alreadyRenewed(record.account_number, renewalNorm)) {
                     console.log(`   ⏭️  Skipping ${record.account_number}: already renewed on ${renewalNorm}`);
@@ -960,7 +1096,6 @@ async function syncFromGoogleSheet() {
                 else updated++;
                 if (pendingEndDate && result.rows[0].pending_end_date === true) movedToPending++;
 
-                // Log successful sheet renewals so later syncs can recognize them.
                 if (pendingEndDate && renewalNorm && !result.rows[0].inserted &&
                     result.rows[0].pending_end_date === true) {
                     await pool.query(
@@ -978,20 +1113,15 @@ async function syncFromGoogleSheet() {
             }
         }
 
-        // ── Step 2: Delete DB clients that no longer exist in the sheet ──
-        // Only run this if at least one tab was read successfully.
-        // (Otherwise a failed sheet read would delete EVERYTHING.)
         if (sheetAccounts.size > 0) {
             console.log(`   🗑️  Checking for deleted accounts (${sheetAccounts.size} accounts in sheet)...`);
 
-            // Find DB clients whose account_number is NOT in sheetAccounts
             const dbAccounts = await pool.query('SELECT account_number FROM clients');
             const toDelete = dbAccounts.rows
                 .map(r => r.account_number)
                 .filter(acc => acc && !sheetAccounts.has(String(acc).toUpperCase()));
 
             if (toDelete.length > 0) {
-                // Delete them one by one with logging
                 for (const acc of toDelete) {
                     try {
                         const del = await pool.query(
@@ -1001,7 +1131,6 @@ async function syncFromGoogleSheet() {
                         if (del.rows.length > 0) {
                             console.log(`   🗑️  Deleted: ${del.rows[0].name} (${del.rows[0].account_number})`);
                             deleted++;
-                            // Record the deletion in history
                             try {
                                 await pool.query(
                                     `INSERT INTO renewal_history

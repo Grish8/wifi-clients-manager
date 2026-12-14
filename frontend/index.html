@@ -13,6 +13,7 @@
   --green:#16A34A; --green-50:#ECFDF3; --green-line:#BBF7D0;
   --amber:#D97706; --amber-50:#FFF7E6; --amber-line:#FDE2A7;
   --red:#DC2626; --red-50:#FEF2F2; --red-line:#FECACA;
+  --purple:#7C3AED; --purple-50:#F5F3FF; --purple-line:#DDD6FE;
   --radius:14px; --shadow:0 1px 2px rgba(16,24,40,.05),0 1px 3px rgba(16,24,40,.06);
   --shadow-lg:0 10px 30px rgba(16,24,40,.08);
 }
@@ -51,7 +52,7 @@ a{color:inherit;text-decoration:none}
 .app-wrapper{display:none}
 .app-wrapper.visible{display:block}
 .shell{display:flex;min-height:100vh}
-.sidebar{width:260px;flex-shrink:0;background:var(--navy);color:#CBD5E1;display:flex;flex-direction:column;padding:20px 16px;position:sticky;top:0;height:100vh}
+.sidebar{width:260px;flex-shrink:0;background:var(--navy);color:#CBD5E1;display:flex;flex-direction:column;padding:20px 16px;position:sticky;top:0;height:100vh;overflow-y:auto}
 .brand{display:flex;align-items:center;gap:12px;padding:6px 8px 22px}
 .brand-logo{width:38px;height:38px;border-radius:11px;background:var(--blue);display:flex;align-items:center;justify-content:center;color:#fff;font-size:1.05rem;box-shadow:0 6px 16px rgba(37,99,235,.4)}
 .brand-text b{display:block;color:#fff;font-size:1rem}
@@ -136,6 +137,7 @@ a{color:inherit;text-decoration:none}
 .kpi.green .ic{background:var(--green-50);color:var(--green)}
 .kpi.amber .ic{background:var(--amber-50);color:var(--amber)}
 .kpi.red .ic{background:var(--red-50);color:var(--red)}
+.kpi.purple .ic{background:var(--purple-50);color:var(--purple)}
 .kpi .sub{margin-top:10px;font-size:.75rem;color:var(--muted)}
 .kpi .sub .up{color:var(--green);font-weight:600}
 
@@ -182,6 +184,7 @@ tbody tr:hover{background:#FAFCFF}
 tr.pending-row{background:#FFFBEB}
 tr.messaged-row{background:#F0FDF4}
 tr.disabled-row{background:#FEF2F2}
+tr.suspended-row{background:#F5F3FF}
 .cell-name{display:flex;flex-direction:column;gap:2px}
 .cell-name b{font-weight:600;color:var(--ink)}
 .cell-name small{font-size:.72rem;color:var(--muted-2);font-family:ui-monospace,Menlo,monospace}
@@ -194,6 +197,8 @@ tr.disabled-row{background:#FEF2F2}
 .chip.expired{background:var(--red-50);color:#B91C1C;border:1px solid var(--red-line)}
 .chip.pending{background:#F3F4F6;color:#6B7280;border:1px solid #E5E7EB}
 .chip.pending::before{background:#9CA3AF}
+.chip.suspended{background:var(--purple-50);color:#6D28D9;border:1px solid var(--purple-line)}
+.chip.ended-suspension{background:#E0F2FE;color:#0369A1;border:1px solid #BAE6FD}
 
 .row-actions{display:flex;gap:6px;flex-wrap:wrap}
 .icon-action{width:30px;height:30px;border-radius:8px;border:1px solid var(--line);background:#fff;color:#475569;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:.85rem}
@@ -201,6 +206,7 @@ tr.disabled-row{background:#FEF2F2}
 .icon-action.green:hover{background:var(--green-50);color:var(--green);border-color:var(--green-line)}
 .icon-action.amber:hover{background:var(--amber-50);color:var(--amber);border-color:var(--amber-line)}
 .icon-action.red:hover{background:var(--red-50);color:var(--red);border-color:var(--red-line)}
+.icon-action.purple:hover{background:var(--purple-50);color:var(--purple);border-color:var(--purple-line)}
 .link-renew{background:none;border:none;color:var(--blue);font-weight:600;font-size:.8rem;cursor:pointer;padding:4px 6px;border-radius:6px}
 
 .tc-foot{display:flex;align-items:center;justify-content:space-between;padding:12px 18px;font-size:.78rem;color:var(--muted);border-top:1px solid var(--line)}
@@ -224,6 +230,7 @@ tr.disabled-row{background:#FEF2F2}
 .alert-danger{background:var(--red-50);color:#991B1B;border-left:3px solid var(--red)}
 .alert-pending{background:#FFFBEB;color:#92400E;border-left:3px solid var(--amber)}
 .alert-success{background:var(--green-50);color:#166534;border-left:3px solid var(--green)}
+.alert-suspended{background:var(--purple-50);color:#5B21B6;border-left:3px solid var(--purple)}
 .alert a{color:inherit;text-decoration:underline;font-weight:700}
 
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:16px}
@@ -251,6 +258,7 @@ tr.disabled-row{background:#FEF2F2}
 .modal-form-group{margin-bottom:14px}
 .modal-form-group label{display:block;font-size:.8rem;font-weight:600;margin-bottom:6px;color:#334155}
 .modal-form-group .password-input-wrapper input{width:100%;padding:11px 44px 11px 12px;border:1.5px solid var(--line);border-radius:10px;font-size:.88rem}
+.modal-form-group input[type=date],.modal-form-group input[type=text]{width:100%;padding:11px 12px;border:1.5px solid var(--line);border-radius:10px;font-size:.88rem}
 .modal-actions{display:flex;gap:10px;margin-top:8px}
 .modal-actions .btn{flex:1;padding:11px;border-radius:10px;font-weight:600;font-size:.85rem;cursor:pointer;border:none}
 .btn-secondary{background:var(--bg);color:#334155}
@@ -500,6 +508,8 @@ tr.disabled-row{background:#FEF2F2}
       <nav class="side-nav">
         <button class="side-link active" data-tab="dashboard" onclick="switchTab(event,'dashboard')"><span class="ic">▦</span> Dashboard</button>
         <button class="side-link" data-tab="clients" onclick="switchTab(event,'clients')"><span class="ic">👥</span> Active Clients <span class="count" id="sideActiveCount">0</span></button>
+        <button class="side-link" data-tab="suspended" onclick="switchTab(event,'suspended')"><span class="ic">⏸</span> Suspended Clients <span class="count" id="sideSuspendedCount">0</span></button>
+        <button class="side-link" data-tab="endedSuspension" onclick="switchTab(event,'endedSuspension')"><span class="ic">▶</span> Ended Suspension <span class="count" id="sideEndedSuspensionCount">0</span></button>
         <button class="side-link" data-tab="expired" onclick="switchTab(event,'expired')"><span class="ic">⏱</span> Expired Users <span class="count" id="sideExpiredCount">0</span></button>
         <button class="side-link" data-tab="pending" onclick="switchTab(event,'pending')"><span class="ic">📋</span> Pending End Date <span class="count" id="sidePendingCount">0</span></button>
         <button class="side-link" data-tab="history" onclick="switchTab(event,'history')"><span class="ic">🕘</span> Renewal History</button>
@@ -533,7 +543,6 @@ tr.disabled-row{background:#FEF2F2}
         </div>
 
         <div class="top-actions">
-          <!-- NEW: mobile-only search launcher -->
           <button class="top-search-btn" title="Search clients" onclick="openMobileSearch()">🔍</button>
 
           <div class="notif-wrap">
@@ -590,7 +599,6 @@ tr.disabled-row{background:#FEF2F2}
               <div class="lbl">Pending End Date</div><div class="row"><div class="num" id="pendingCount">0</div><div class="ic">◷</div></div>
               <div class="sub">Needs your attention</div>
             </div>
-            <!-- RENAMED: Expiring Soon -->
             <div class="kpi" data-filter="expiring" onclick="filterByStat('expiring', this)">
               <div class="lbl">Expiring Soon</div><div class="row"><div class="num" id="expiringSoon">0</div><div class="ic">↻</div></div>
               <div class="sub"><span class="up" id="kpiRenewTrend">+0%</span> vs last month</div>
@@ -766,6 +774,62 @@ tr.disabled-row{background:#FEF2F2}
           </div>
         </section>
 
+        <!-- SUSPENDED CLIENTS -->
+        <section id="suspended" class="tab-content">
+          <div class="mobile-crumb">Workspace / <b>Suspended Clients</b></div>
+          <div class="page-head">
+            <div><h1>Suspended Clients</h1><p>Clients whose service is temporarily paused. They will not appear in Active Clients until the suspension ends.</p></div>
+            <div class="spacer"></div>
+            <button class="btn-outline-sm" onclick="exportSuspendedCSV()">⬇ Export CSV</button>
+          </div>
+          <div class="alert alert-suspended">⏸ <b>Suspension active.</b> A client returns automatically to <b>Ended Suspension</b> once their suspension end date passes. Leave the end date blank to keep them suspended until you end it manually.</div>
+          <div class="table-card">
+            <div class="tc-head">
+              <div><h3>Suspended <span class="acct" id="suspendedCountLabel">0</span></h3><p>Check the router-disabled box once you have disabled service for that client.</p></div>
+            </div>
+            <div style="padding:14px 18px">
+              <div class="toolbar">
+                <div class="search"><span class="s-ic">🔍</span><input type="text" id="searchSuspended" placeholder="Search suspended clients…" oninput="renderSuspendedClients()"></div>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Client</th><th>Phone number</th><th>Plan</th><th>Suspended on</th><th>Suspension end date</th><th>Remaining days</th><th>Router disabled</th><th>Actions</th></tr></thead>
+                <tbody id="suspendedTableBody"></tbody>
+              </table>
+            </div>
+            <div id="suspendedEmpty" class="empty-state" style="display:none"><h3>No suspended clients</h3><p>Suspend a client from any client list</p></div>
+            <div class="tc-foot"><span>Showing <span id="suspendedShown">0</span> of <span id="suspendedTotal">0</span> suspended clients</span></div>
+          </div>
+        </section>
+
+        <!-- ENDED SUSPENSION -->
+        <section id="endedSuspension" class="tab-content">
+          <div class="mobile-crumb">Workspace / <b>Ended Suspension</b></div>
+          <div class="page-head">
+            <div><h1>Ended Suspension</h1><p>These clients have reached their suspension end date. Click <b>End Suspension</b> to resume their remaining subscription days.</p></div>
+          </div>
+          <div class="alert alert-pending">▶ <b>Suspension ended.</b> The client's remaining active days will continue counting from today when you click <b>End Suspension</b>. Their end date is recalculated from the remaining days.</div>
+          <div class="table-card">
+            <div class="tc-head">
+              <div><h3>Ended suspension <span class="acct" id="endedSuspensionCountLabel">0</span></h3><p>Complete the suspension to move them back to Active Clients.</p></div>
+            </div>
+            <div style="padding:14px 18px">
+              <div class="toolbar">
+                <div class="search"><span class="s-ic">🔍</span><input type="text" id="searchEndedSuspension" placeholder="Search ended suspension clients…" oninput="renderEndedSuspensionClients()"></div>
+              </div>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead><tr><th>Client</th><th>Phone number</th><th>Plan</th><th>Suspended on</th><th>Suspension ended</th><th>Remaining days</th><th>Router disabled</th><th>Actions</th></tr></thead>
+                <tbody id="endedSuspensionTableBody"></tbody>
+              </table>
+            </div>
+            <div id="endedSuspensionEmpty" class="empty-state" style="display:none"><h3>No ended suspensions</h3><p>Clients appear here automatically when their suspension end date passes</p></div>
+            <div class="tc-foot"><span>Showing <span id="endedSuspensionShown">0</span> of <span id="endedSuspensionTotal">0</span> ended suspensions</span></div>
+          </div>
+        </section>
+
         <!-- EXPIRED -->
         <section id="expired" class="tab-content">
           <div class="mobile-crumb">Workspace / <b>Expired Users</b></div>
@@ -839,6 +903,36 @@ tr.disabled-row{background:#FEF2F2}
       <div class="modal-actions">
         <button type="button" class="btn btn-secondary" onclick="closeChangePasswordModal()">Cancel</button>
         <button type="submit" class="btn btn-primary" style="box-shadow:none">💾 Update Password</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- SUSPEND CLIENT MODAL -->
+<div id="suspendModal" class="modal-overlay" onclick="closeSuspendModal(event)">
+  <div class="modal" onclick="event.stopPropagation()">
+    <button class="modal-close" onclick="closeSuspendModal()">✕</button>
+    <h2>Suspend Client</h2>
+    <p class="modal-subtitle" id="suspendModalSubtitle">—</p>
+    <div id="suspendError" class="modal-error"></div>
+    <form id="suspendForm">
+      <div class="modal-form-group">
+        <label for="suspendStartDate">Suspension Start Date *</label>
+        <input type="date" id="suspendStartDate" required>
+      </div>
+      <div class="modal-form-group">
+        <label for="suspendEndDate">Suspension End Date (optional)</label>
+        <input type="date" id="suspendEndDate">
+        <div style="font-size:.74rem;color:var(--muted);margin-top:4px">Leave blank to suspend indefinitely. The client moves to <b>Ended Suspension</b> automatically after this date.</div>
+      </div>
+      <div class="modal-form-group">
+        <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:500;font-size:.85rem">
+          <input type="checkbox" id="suspendRouterDisabled" style="width:auto"> Router is disabled
+        </label>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" onclick="closeSuspendModal()">Cancel</button>
+        <button type="submit" class="btn btn-primary" style="box-shadow:none;background:var(--purple)">⏸ Suspend Client</button>
       </div>
     </form>
   </div>
@@ -1083,7 +1177,7 @@ function openChangePasswordModal(){
 }
 function closeChangePasswordModal(e){ if(e && e.target!==e.currentTarget) return; document.getElementById('changePasswordModal').classList.remove('active'); }
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){ closeChangePasswordModal(); toggleSidebar(false); document.getElementById('notifPanel').classList.remove('open'); }
+  if(e.key==='Escape'){ closeChangePasswordModal(); toggleSidebar(false); document.getElementById('notifPanel').classList.remove('open'); closeSuspendModal(); }
   if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k'){ e.preventDefault(); document.getElementById('globalSearch').focus(); }
 });
 function calculateStrength(p){ let s=0; if(!p) return 0; if(p.length>=8) s++; if(p.length>=12) s++; if(/[a-z]/.test(p)&&/[A-Z]/.test(p)) s++; if(/\d/.test(p)) s++; if(/[^a-zA-Z0-9]/.test(p)) s++; return Math.min(4,Math.max(0,s-1)); }
@@ -1161,6 +1255,10 @@ function normalizeClient(row){
     pendingEndDate: bool(row.pending_end_date),
     messageSent: bool(row.message_sent),
     wifiDisabled: bool(row.wifi_disabled),
+    suspended: bool(row.suspended),
+    suspensionStartDate: row.suspension_start_date ? toYMD(row.suspension_start_date) : '',
+    suspensionEndDate: row.suspension_end_date ? toYMD(row.suspension_end_date) : '',
+    suspensionRouterDisabled: bool(row.suspension_router_disabled),
   };
 }
 async function loadClients(){
@@ -1177,6 +1275,8 @@ async function loadClients(){
       if(activeTab.id==='clients') renderActiveClients();
       else if(activeTab.id==='expired') renderExpiredClients();
       else if(activeTab.id==='pending') renderPendingClients();
+      else if(activeTab.id==='suspended') renderSuspendedClients();
+      else if(activeTab.id==='endedSuspension') renderEndedSuspensionClients();
       else if(activeTab.id==='history') renderHistory();
     }
     if(lastGlobalSearch.query) runGlobalSearch();
@@ -1187,9 +1287,6 @@ async function loadClients(){
     if(c) c.innerHTML=`<div class="alert alert-danger">⚠️ Could not load clients. Is the backend running?</div>`;
   }
 }
-/* =========================================================
-   REFRESH BUTTON — reload everything with visual feedback
-   ========================================================= */
 async function refreshAll(){
   const btn = document.getElementById('refreshBtn');
   const label = btn ? btn.querySelector('span') : null;
@@ -1202,12 +1299,13 @@ async function refreshAll(){
       refreshSyncStatus(),
       refreshNotifications()
     ]);
-    // Re-render whatever tab is currently open
     const activeTab = document.querySelector('.tab-content.active');
     if (activeTab) {
       if (activeTab.id === 'clients') renderActiveClients();
       else if (activeTab.id === 'expired') renderExpiredClients();
       else if (activeTab.id === 'pending') renderPendingClients();
+      else if (activeTab.id === 'suspended') renderSuspendedClients();
+      else if (activeTab.id === 'endedSuspension') renderEndedSuspensionClients();
       else if (activeTab.id === 'history') renderHistory();
       else updateStats();
     }
@@ -1242,6 +1340,7 @@ function calculateDaysLeft(endDate){
   return Math.ceil((end-getToday())/(1000*60*60*24));
 }
 function getClientStatus(c){
+  if (c.suspended) return 'suspended';
   if (c.pendingEndDate === true) return 'pending';
   if (!c.endDate) return 'pending';
   const d=calculateDaysLeft(c.endDate);
@@ -1250,20 +1349,35 @@ function getClientStatus(c){
   return 'active';
 }
 function getActiveClients(){
-  return clients.filter(c => !c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate) >= 0);
+  return clients.filter(c => !c.suspended && !c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate) >= 0);
 }
 function getExpiredClients(){
-  return clients.filter(c => !c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate) < 0);
+  return clients.filter(c => !c.suspended && !c.pendingEndDate && c.endDate && calculateDaysLeft(c.endDate) < 0);
 }
 function getExpiringSoonClients(){
   return clients.filter(c => {
-    if (c.pendingEndDate || !c.endDate) return false;
+    if (c.suspended || c.pendingEndDate || !c.endDate) return false;
     const d = calculateDaysLeft(c.endDate);
     return d >= 0 && d <= 7;
   });
 }
 function getPendingClients(){
-  return clients.filter(c => c.pendingEndDate === true);
+  return clients.filter(c => !c.suspended && c.pendingEndDate === true);
+}
+function getSuspendedClients(){
+  return clients.filter(c => c.suspended === true);
+}
+function isSuspensionOver(c){
+  if (!c.suspended) return false;
+  if (!c.suspensionEndDate) return false;
+  const d = calculateDaysLeft(c.suspensionEndDate);
+  return d !== null && d < 0;
+}
+function getEndedSuspensionClients(){
+  return clients.filter(c => isSuspensionOver(c));
+}
+function getCurrentlySuspendedClients(){
+  return clients.filter(c => c.suspended === true && !isSuspensionOver(c));
 }
 
 function formatDate(ds){
@@ -1290,6 +1404,7 @@ function highlight(text,q){
 }
 function statusChip(c){
   const st=getClientStatus(c);
+  if(st==='suspended') return '<span class="chip suspended">Suspended</span>';
   if(st==='pending') return '<span class="chip pending">Pending</span>';
   if(st==='active') return '<span class="chip active">Active</span>';
   if(st==='expiring') return '<span class="chip expiring">Expiring soon</span>';
@@ -1298,15 +1413,20 @@ function statusChip(c){
 function nameCell(c,q){ return `<td><div class="cell-name"><b>${q?highlight(c.name,q):escapeHtml(c.name)}</b><small>${escapeHtml(c.accountNumber)}</small></div></td>`; }
 function rowActions(c){
   const st=getClientStatus(c);
+  const suspendBtn = c.suspended
+    ? `<button class="icon-action" title="Suspended — manage in Suspended tab" onclick="jumpToSuspended('${c.id}')" style="color:var(--purple);border-color:var(--purple-line)">⏸</button>`
+    : `<button class="icon-action purple" title="Suspend client" onclick="openSuspendModal('${c.id}')">⏸</button>`;
   return `<div class="row-actions">
     <button class="icon-action green" title="Renew" onclick="renewClient('${c.id}')">✓</button>
-    ${st!=='pending'?`<button class="icon-action amber" title="Reset to pending" onclick="resetToPending('${c.id}')">↺</button>`:''}
+    ${st!=='pending' && !c.suspended ?`<button class="icon-action amber" title="Reset to pending" onclick="resetToPending('${c.id}')">↺</button>`:''}
+    ${suspendBtn}
     <button class="icon-action" title="Edit" onclick="editClient('${c.id}')">✎</button>
     <button class="icon-action red" title="Delete" onclick="deleteClient('${c.id}')">🗑</button>
   </div>`;
 }
 function messageSentCheckbox(c){ return `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:.78rem;color:#475569"><input type="checkbox" ${c.messageSent?'checked':''} onchange="toggleMessageSent('${c.id}',this.checked)"> Sent</label>`; }
 function wifiDisabledCheckbox(c){ return `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:.78rem;color:#475569"><input type="checkbox" ${c.wifiDisabled?'checked':''} onchange="toggleWifiDisabled('${c.id}',this.checked)"> Disabled</label>`; }
+function routerDisabledCheckbox(c){ return `<label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:.78rem;color:#475569"><input type="checkbox" ${c.suspensionRouterDisabled?'checked':''} onchange="toggleSuspensionRouterDisabled('${c.id}',this.checked)"> Disabled</label>`; }
 
 async function toggleMessageSent(id,checked){
   const c=clients.find(x=>String(x.id)===String(id)); if(!c) return;
@@ -1322,9 +1442,149 @@ async function toggleWifiDisabled(id,checked){
   try{ const r=await fetch(`${API_URL}/${id}/toggle-wifi-disabled`,{method:'POST',headers:authHeaders(),body:JSON.stringify({value:checked})}); if(!r.ok) throw new Error(); }
   catch(e){ c.wifiDisabled=prev; alert('❌ Failed to save.'); }
 }
+async function toggleSuspensionRouterDisabled(id,checked){
+  const c=clients.find(x=>String(x.id)===String(id)); if(!c) return;
+  const prev=c.suspensionRouterDisabled; c.suspensionRouterDisabled=checked;
+  try{
+    const r=await fetch(`${API_URL}/${id}/suspend`,{method:'PUT',headers:authHeaders(),body:JSON.stringify({suspension_router_disabled:checked})});
+    if(!r.ok) throw new Error();
+  }catch(e){ c.suspensionRouterDisabled=prev; alert('❌ Failed to save router-disabled status.'); }
+}
 
-const PAGE_TITLES={dashboard:'Overview',clients:'Active Clients',expired:'Expired Users',pending:'Pending End Date',history:'Renewal History'};
+/* SUSPEND MODAL */
+let suspendTargetId=null;
+function openSuspendModal(id){
+  const c=clients.find(x=>String(x.id)===String(id)); if(!c) return;
+  suspendTargetId=id;
+  document.getElementById('suspendModalSubtitle').textContent=`${c.name} · ${c.accountNumber}`;
+  document.getElementById('suspendError').classList.remove('show');
+  document.getElementById('suspendStartDate').value=toYMD(new Date());
+  document.getElementById('suspendEndDate').value='';
+  document.getElementById('suspendRouterDisabled').checked=false;
+  document.getElementById('suspendModal').classList.add('active');
+  setTimeout(()=>document.getElementById('suspendStartDate').focus(),80);
+}
+function closeSuspendModal(e){
+  if(e && e.target!==e.currentTarget) return;
+  document.getElementById('suspendModal').classList.remove('active');
+  suspendTargetId=null;
+}
+document.getElementById('suspendForm').addEventListener('submit', async e=>{
+  e.preventDefault();
+  if(!suspendTargetId) return;
+  const c=clients.find(x=>String(x.id)===String(suspendTargetId)); if(!c) return;
+  const startDate=document.getElementById('suspendStartDate').value;
+  const endDate=document.getElementById('suspendEndDate').value;
+  const routerDisabled=document.getElementById('suspendRouterDisabled').checked;
+  const err=document.getElementById('suspendError');
+  err.classList.remove('show');
+  if(!startDate){ err.textContent='❌ Suspension start date is required.'; err.classList.add('show'); return; }
+  if(endDate && endDate < startDate){ err.textContent='❌ Suspension end date cannot be before the start date.'; err.classList.add('show'); return; }
+  showLoading(true);
+  try{
+    const r=await fetch(`${API_URL}/${c.id}/suspend`,{
+      method:'POST',
+      headers:authHeaders(),
+      body:JSON.stringify({
+        suspension_start_date:startDate,
+        suspension_end_date:endDate || null,
+        suspension_router_disabled:routerDisabled
+      })
+    });
+    if(!r.ok){ const j=await r.json().catch(()=>({})); throw new Error(j.error||'Suspend failed'); }
+    await loadClients(); await refreshNotifications();
+    closeSuspendModal();
+    alert(`⏸ "${c.name}" has been suspended${endDate?' until '+formatDate(endDate):' indefinitely'}.`);
+  }catch(e){ err.textContent='❌ '+(e.message||'Could not suspend client.'); err.classList.add('show'); }
+  finally{ showLoading(false); }
+});
+
+/* RENDER SUSPENDED TAB */
+function renderSuspendedClients(){
+  const q=(document.getElementById('searchSuspended').value||'').toLowerCase();
+  const all = getSuspendedClients();
+  const filtered = all.filter(c => !q || [c.name,c.phone,c.plan,c.accountNumber,c.address].join(' ').toLowerCase().includes(q));
+  const listed = filtered; // includes those whose end date may have passed if the backend hasn't auto-moved yet
+  document.getElementById('suspendedCountLabel').textContent = all.length;
+  document.getElementById('suspendedShown').textContent = listed.length;
+  document.getElementById('suspendedTotal').textContent = all.length;
+  const tbody=document.getElementById('suspendedTableBody'), empty=document.getElementById('suspendedEmpty'), table=tbody.closest('table');
+  if(listed.length===0){ tbody.innerHTML=''; table.style.display='none'; empty.style.display='block'; return; }
+  table.style.display='table'; empty.style.display='none';
+  tbody.innerHTML=listed.map(c=>{
+    const rem=calculateDaysLeft(c.endDate);
+    const remLabel = rem===null?'—':(rem>=0?`${rem} day${rem!==1?'s':''}`:'Expired');
+    const endLabel = c.suspensionEndDate ? shortDate(c.suspensionEndDate) : '<span class="chip suspended">Indefinite</span>';
+    return `<tr class="suspended-row" data-client-id="${c.id}">
+      ${nameCell(c,q)}
+      <td>${escapeHtml(c.phone)}</td>
+      <td>${escapeHtml(c.plan)}</td>
+      <td>${c.suspensionStartDate?shortDate(c.suspensionStartDate):'—'}</td>
+      <td>${endLabel}</td>
+      <td>${remLabel}</td>
+      <td>${routerDisabledCheckbox(c)}</td>
+      <td>${rowActions(c)}</td>
+    </tr>`;
+  }).join('');
+}
+
+/* RENDER ENDED SUSPENSION TAB */
+function renderEndedSuspensionClients(){
+  const q=(document.getElementById('searchEndedSuspension').value||'').toLowerCase();
+  const all = getEndedSuspensionClients();
+  const filtered = all.filter(c => !q || [c.name,c.phone,c.plan,c.accountNumber,c.address].join(' ').toLowerCase().includes(q));
+  document.getElementById('endedSuspensionCountLabel').textContent = all.length;
+  document.getElementById('endedSuspensionShown').textContent = filtered.length;
+  document.getElementById('endedSuspensionTotal').textContent = all.length;
+  const tbody=document.getElementById('endedSuspensionTableBody'), empty=document.getElementById('endedSuspensionEmpty'), table=tbody.closest('table');
+  if(filtered.length===0){ tbody.innerHTML=''; table.style.display='none'; empty.style.display='block'; return; }
+  table.style.display='table'; empty.style.display='none';
+  tbody.innerHTML=filtered.map(c=>{
+    const rem=calculateDaysLeft(c.endDate);
+    const remLabel = rem===null?'—':(rem>=0?`${rem} day${rem!==1?'s':''}`:'Expired');
+    return `<tr class="suspended-row" data-client-id="${c.id}">
+      ${nameCell(c,q)}
+      <td>${escapeHtml(c.phone)}</td>
+      <td>${escapeHtml(c.plan)}</td>
+      <td>${c.suspensionStartDate?shortDate(c.suspensionStartDate):'—'}</td>
+      <td>${c.suspensionEndDate?shortDate(c.suspensionEndDate):'—'}</td>
+      <td>${remLabel}</td>
+      <td>${routerDisabledCheckbox(c)}</td>
+      <td><button class="link-renew" onclick="endSuspension('${c.id}')">End Suspension</button></td>
+    </tr>`;
+  }).join('');
+}
+
+function jumpToSuspended(id){
+  switchTab({target:document.querySelector('[data-tab=suspended]')},'suspended');
+}
+
+/* END SUSPENSION — resume remaining days from today */
+async function endSuspension(id){
+  const c=clients.find(x=>String(x.id)===String(id)); if(!c) return;
+  const rem = calculateDaysLeft(c.endDate);
+  if (rem === null){ alert('❌ This client has no end date to resume from.'); return; }
+  const today = new Date(); today.setHours(0,0,0,0);
+  const newEnd = new Date(today.getTime() + rem * 24*60*60*1000);
+  const newEndYMD = `${newEnd.getFullYear()}-${String(newEnd.getMonth()+1).padStart(2,'0')}-${String(newEnd.getDate()).padStart(2,'0')}`;
+  if(!confirm(`End suspension for "${c.name}"?\n\nRemaining active days: ${rem}\nNew end date will be: ${formatDate(newEndYMD)}\n\nThe client will return to Active Clients.`)) return;
+  showLoading(true);
+  try{
+    const r=await fetch(`${API_URL}/${c.id}/end-suspension`,{
+      method:'POST',
+      headers:authHeaders(),
+      body:JSON.stringify({new_end_date:newEndYMD})
+    });
+    if(!r.ok){ const j=await r.json().catch(()=>({})); throw new Error(j.error||'End suspension failed'); }
+    await loadClients(); await refreshNotifications();
+    alert(`▶ Suspension ended for "${c.name}".\nRemaining ${rem} day${rem!==1?'s':''} now count from today. New end date: ${formatDate(newEndYMD)}.`);
+  }catch(e){ alert('❌ '+(e.message||'Could not end suspension.')); }
+  finally{ showLoading(false); }
+}
+
+const PAGE_TITLES={dashboard:'Overview',clients:'Active Clients',suspended:'Suspended Clients',endedSuspension:'Ended Suspension',expired:'Expired Users',pending:'Pending End Date',history:'Renewal History'};
 function switchTab(event,tabName){
+  if(event && event.preventDefault) event.preventDefault();
   document.querySelectorAll('.tab-content').forEach(t=>t.classList.remove('active'));
   document.querySelectorAll('.side-link').forEach(t=>t.classList.remove('active'));
   document.getElementById(tabName).classList.add('active');
@@ -1333,6 +1593,8 @@ function switchTab(event,tabName){
   toggleSidebar(false);
   if(tabName==='dashboard') updateStats();
   else if(tabName==='clients') renderActiveClients();
+  else if(tabName==='suspended') renderSuspendedClients();
+  else if(tabName==='endedSuspension') renderEndedSuspensionClients();
   else if(tabName==='expired') renderExpiredClients();
   else if(tabName==='pending') renderPendingClients();
   else if(tabName==='history') renderHistory();
@@ -1345,6 +1607,8 @@ function toggleSidebar(open){
 function updateStats(){
   const total=clients.length;
   const activeList=getActiveClients(), expiredList=getExpiredClients(), expiringList=getExpiringSoonClients(), pendingList=getPendingClients();
+  const suspendedList=getSuspendedClients();
+  const endedSuspList=getEndedSuspensionClients();
   document.getElementById('totalClients').textContent=total;
   document.getElementById('activeClients').textContent=activeList.length;
   document.getElementById('expiringSoon').textContent=expiringList.length;
@@ -1358,6 +1622,8 @@ function updateStats(){
   document.getElementById('sideActiveCount').textContent=activeList.length;
   document.getElementById('sideExpiredCount').textContent=expiredList.length;
   document.getElementById('sidePendingCount').textContent=pendingList.length;
+  document.getElementById('sideSuspendedCount').textContent=suspendedList.length;
+  document.getElementById('sideEndedSuspensionCount').textContent=endedSuspList.length;
 
   const totalForDonut=total||1, circumf=2*Math.PI*60;
   const pA=activeList.length/totalForDonut, pE=expiredList.length/totalForDonut, pP=pendingList.length/totalForDonut;
@@ -1401,6 +1667,8 @@ function updateStats(){
   const ac=document.getElementById('alertsContainer');
   if(ac){
     ac.innerHTML='';
+    if(suspendedList.length>0) ac.innerHTML+=`<div class="alert alert-suspended">⏸ <b>${suspendedList.length}</b> client${suspendedList.length>1?'s':''} currently suspended. <a href="#" onclick="switchTab(event,'suspended');return false;">View Suspended →</a></div>`;
+    if(endedSuspList.length>0) ac.innerHTML+=`<div class="alert alert-pending">▶ <b>${endedSuspList.length}</b> suspension${endedSuspList.length>1?'s have':' has'} ended. <a href="#" onclick="switchTab(event,'endedSuspension');return false;">Open Ended Suspension →</a></div>`;
     if(pendingList.length>0) ac.innerHTML+=`<div class="alert alert-pending">📋 <b>${pendingList.length}</b> client${pendingList.length>1?'s':''} renewed but still missing an end date. <a href="#" onclick="switchTab(event,'pending');return false;">Open Pending →</a></div>`;
     if(expiringList.length>0) ac.innerHTML+=`<div class="alert alert-warning">⚠️ <b>${expiringList.length}</b> client${expiringList.length>1?'s':''} expire within 7 days!</div>`;
     if(expiredList.length>0) ac.innerHTML+=`<div class="alert alert-success">ℹ️ <b>${expiredList.length}</b> client${expiredList.length>1?'s':''} have expired.</div>`;
@@ -1491,9 +1759,7 @@ function showSearchResults(filtered,q){
   panel.scrollIntoView({behavior:'smooth'});
 }
 
-/* =========================================================
-   MOBILE SEARCH OVERLAY
-   ========================================================= */
+/* MOBILE SEARCH OVERLAY */
 function openMobileSearch(){
   const ov=document.getElementById('mobileSearchOverlay');
   ov.classList.add('open');
@@ -1549,14 +1815,15 @@ function runMobileSearch(){
     let expNote='';
     if(st==='expiring') expNote=` · in ${d} day${d!==1?'s':''}`;
     else if(st==='expired') expNote=` · ${Math.abs(d)} day${Math.abs(d)!==1?'s':''} ago`;
+    else if(st==='suspended') expNote=' · suspended';
     return `<div class="ms-result" onclick="jumpToClient('${c.id}')">
       <div class="nm">${highlight(c.name,q)}</div>
-      <span class="chip ${st==='pending'?'pending':st==='active'?'active':st==='expiring'?'expiring':'expired'}">
-        ${st==='pending'?'Pending':st==='active'?'Active':st==='expiring'?'Expiring':'Expired'}
+      <span class="chip ${st==='suspended'?'suspended':st==='pending'?'pending':st==='active'?'active':st==='expiring'?'expiring':'expired'}">
+        ${st==='suspended'?'Suspended':st==='pending'?'Pending':st==='active'?'Active':st==='expiring'?'Expiring':'Expired'}
       </span>
       <div class="acc-plan">${highlight(c.accountNumber,q)} · ${highlight(c.plan,q)}</div>
       <div class="dt">${c.endDate?shortDate(c.endDate):'No end date'}${expNote}</div>
-      ${st!=='active'?`<button class="renew-mini" onclick="event.stopPropagation(); renewClient('${c.id}')">Renew</button>`:''}
+      ${st!=='active' && !c.suspended?`<button class="renew-mini" onclick="event.stopPropagation(); renewClient('${c.id}')">Renew</button>`:''}
     </div>`;
   }).join('');
 }
@@ -1564,6 +1831,7 @@ function jumpToClient(id){
   closeMobileSearch();
   const c=clients.find(x=>String(x.id)===String(id));
   if(!c) return;
+  if(c.suspended){ jumpToSuspended(id); return; }
   const gs=document.getElementById('globalSearch');
   if(gs) gs.value=c.accountNumber||c.name;
   if(!document.getElementById('dashboard').classList.contains('active')){
@@ -1572,7 +1840,6 @@ function jumpToClient(id){
   runGlobalSearch();
 }
 
-/* Close mobile search with Escape */
 document.addEventListener('keydown', e=>{
   if(e.key==='Escape'){
     const ov=document.getElementById('mobileSearchOverlay');
@@ -1728,6 +1995,17 @@ async function deleteHistoryEntry(id){ if(!confirm('Delete this history record?'
 async function clearAllHistory(){ if(!confirm('⚠️ Delete ALL renewal history? This cannot be undone.')) return; try{ await fetch(HISTORY_API_URL,{method:'DELETE'}); }catch(e){} await renderHistory(); }
 
 /* ADD / DELETE / RENEW / RESET / EDIT */
+function setDefaultDates(){
+  const today=new Date();
+  const start=today.toISOString().slice(0,10);
+  const end=new Date(today); end.setMonth(end.getMonth()+1);
+  document.getElementById('startDate').value=start;
+  document.getElementById('endDate').value=end.toISOString().slice(0,10);
+}
+function getDefaultRenewalDate(){
+  const today=new Date(); today.setMonth(today.getMonth()+1);
+  return today.toISOString().slice(0,10);
+}
 async function addClient(e){
   e.preventDefault();
   const accountNumber=document.getElementById('accountNumber').value.trim();
@@ -1813,70 +2091,56 @@ function editClient(id){
   submitBtn.textContent='Update Client';
   form.onsubmit=async function(e){
     e.preventDefault();
-    const newAccount=document.getElementById('accountNumber').value.trim();
-    if(clients.some(x=>String(x.id)!==String(id) && (x.accountNumber||'').toLowerCase()===newAccount.toLowerCase())){ alert(`❌ Account number "${newAccount}" already exists.`); return; }
-    const ns=document.getElementById('startDate').value, ne=document.getElementById('endDate').value;
-    if(!ns){ alert('❌ Start Date required.'); return; }
-    if(!c.pendingEndDate && !ne){ alert('❌ End Date required.'); return; }
-    const payload={account_number:newAccount,name:document.getElementById('clientName').value.trim(),phone:document.getElementById('clientPhone').value.trim(),email:document.getElementById('clientEmail').value.trim(),address:document.getElementById('clientAddress').value.trim(),plan:document.getElementById('planType').value,price:parseFloat(document.getElementById('planPrice').value),start_date:ns,end_date:ne||null};
+    const payload={
+      account_number:document.getElementById('accountNumber').value.trim(),
+      name:document.getElementById('clientName').value.trim(),
+      phone:document.getElementById('clientPhone').value.trim(),
+      email:document.getElementById('clientEmail').value.trim(),
+      address:document.getElementById('clientAddress').value.trim(),
+      plan:document.getElementById('planType').value,
+      price:parseFloat(document.getElementById('planPrice').value),
+      start_date:document.getElementById('startDate').value,
+      end_date:document.getElementById('endDate').value
+    };
     showLoading(true);
     try{
       const r=await fetch(`${API_URL}/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
       if(!r.ok) throw new Error();
-      const upd=await r.json();
-      const prevEnd=upd._previous_end_date?toYMD(upd._previous_end_date):null;
-      await recordHistory({account_number:payload.account_number,client_name:payload.name,plan:payload.plan,type:'edit',previous_end_date:prevEnd,new_end_date:payload.end_date});
+      await recordHistory({account_number:payload.account_number,client_name:payload.name,plan:payload.plan,type:'edit',previous_end_date:c.endDate||null,new_end_date:payload.end_date});
+      form.reset(); setDefaultDates(); submitBtn.textContent='Add Client'; form.onsubmit=addClient;
       await loadClients(); await refreshNotifications();
-      form.reset(); setDefaultDates(); form.onsubmit=addClient; submitBtn.textContent='Add Client';
-      alert(`✅ "${payload.name}" updated!`);
-    }catch(e){ alert('❌ Failed to update.'); } finally{ showLoading(false); }
+      alert(`✅ Client "${payload.name}" updated!`);
+    }catch(err){ alert('❌ Failed to update client.'); } finally{ showLoading(false); }
   };
-  document.getElementById('addClientCard').scrollIntoView({behavior:'smooth'});
 }
+
+/* EXPORT CSV */
 function exportCSV(){
-  const rows=[['Account','Name','Phone','Plan','Price','Start Date','End Date','Status']];
-  getActiveClients().forEach(c=>{ rows.push([c.accountNumber,c.name,c.phone,c.plan,c.price,c.startDate,c.endDate,getClientStatus(c)]); });
-  const csv=rows.map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(',')).join('\n');
-  const blob=new Blob([csv],{type:'text/csv'});
+  const rows=getActiveClients();
+  const header=['Account Number','Name','Phone','Email','Plan','Price','Start Date','End Date'];
+  const csv=[header.join(',')].concat(rows.map(c=>[c.accountNumber,c.name,c.phone,c.email,c.plan,c.price,c.startDate,c.endDate].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','))).join('\n');
+  downloadCSV(csv,'active_clients.csv');
+}
+function exportSuspendedCSV(){
+  const rows=getSuspendedClients();
+  const header=['Account Number','Name','Phone','Plan','Start Date','End Date','Suspended On','Suspension End Date','Router Disabled'];
+  const csv=[header.join(',')].concat(rows.map(c=>[c.accountNumber,c.name,c.phone,c.plan,c.startDate,c.endDate,c.suspensionStartDate,c.suspensionEndDate,c.suspensionRouterDisabled].map(v=>`"${String(v??'').replace(/"/g,'""')}"`).join(','))).join('\n');
+  downloadCSV(csv,'suspended_clients.csv');
+}
+function downloadCSV(content,filename){
+  const blob=new Blob([content],{type:'text/csv;charset=utf-8;'});
   const url=URL.createObjectURL(blob);
-  const a=document.createElement('a'); a.href=url; a.download='active-clients.csv'; a.click();
+  const a=document.createElement('a'); a.href=url; a.download=filename; document.body.appendChild(a); a.click(); document.body.removeChild(a);
   URL.revokeObjectURL(url);
 }
 
-function setDefaultDates(){
-  const today=new Date(); const nx=new Date(today); nx.setMonth(nx.getMonth()+1);
-  const fmt=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-  document.getElementById('startDate').value=fmt(today);
-  document.getElementById('endDate').value=fmt(nx);
-}
-function getDefaultRenewalDate(){
-  const d=new Date(); d.setMonth(d.getMonth()+1);
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
-}
-
-document.getElementById('clientForm').addEventListener('submit', addClient);
-setDefaultDates();
-resetInactivityTimer();
-
-/* Try to restore a saved session before showing the login screen */
-(async function bootstrap(){
-  if (authToken) {
-    try {
-      const r = await fetch(`${AUTH_URL}/verify`, {headers: authHeaders()});
-      if (r.ok) {
-        isLoggedIn = true;
-        startKeepAlive();
-        startSyncPolling();
-        startNotifPolling();
-        showApp();
-        return;
-      }
-    } catch (e) { /* fall through to login */ }
-  }
-  localStorage.removeItem('wcm_auth_token');
-  authToken = null;
-  showLogin();
-})();
+/* init */
+window.addEventListener('DOMContentLoaded',()=>{
+  if(authToken){ isLoggedIn=true; startKeepAlive(); startSyncPolling(); startNotifPolling(); showApp(); }
+  else showLogin();
+  document.getElementById('clientForm').addEventListener('submit',addClient);
+  setDefaultDates();
+});
 </script>
 </body>
 </html>
