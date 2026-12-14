@@ -109,6 +109,7 @@ a{color:inherit;text-decoration:none}
 .notif-item.unread{background:#F8FAFF}
 .notif-item .ic{width:28px;height:28px;border-radius:8px;background:var(--blue-50);color:var(--blue);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:.85rem}
 .notif-item.warn .ic{background:var(--amber-50);color:var(--amber)}
+.notif-item.purple .ic{background:var(--purple-50);color:var(--purple)}
 .notif-item.danger .ic{background:var(--red-50);color:var(--red)}
 .notif-item .body{flex:1}
 .notif-item .body b{display:block;color:var(--ink);font-weight:600;line-height:1.25}
@@ -1130,13 +1131,15 @@ function renderNotifList(){
 }
 function notifMeta(n){
   switch(n.type){
-    case 'client_added':    return {icon:'✨', title:'New client added', cls:''};
-    case 'client_expiring': return {icon:'⏳', title:'New client added to Expiring Soon', cls:'warn'};
-    case 'client_expired':  return {icon:'⚠️', title:'New client added to Expired', cls:'danger'};
-    case 'client_updated':  return {icon:'✎', title:'Client updated', cls:''};
-    case 'client_deleted':  return {icon:'🗑', title:'Client deleted', cls:''};
-    case 'sync':            return {icon:'▤', title:'Google Sheets synced', cls:''};
-    default:                return {icon:'•', title:'Notification', cls:''};
+    case 'client_added':        return {icon:'✨', title:'New client added', cls:''};
+    case 'client_expiring':     return {icon:'⏳', title:'New client added to Expiring Soon', cls:'warn'};
+    case 'client_expired':      return {icon:'⚠️', title:'New client added to Expired', cls:'danger'};
+    case 'client_updated':      return {icon:'✎', title:'Client updated', cls:''};
+    case 'client_deleted':      return {icon:'🗑', title:'Client deleted', cls:''};
+    case 'client_suspended':    return {icon:'⏸', title:'Client suspended', cls:'purple'};
+    case 'client_unsuspended':  return {icon:'▶', title:'Suspension ended', cls:''};
+    case 'sync':                return {icon:'▤', title:'Google Sheets synced', cls:''};
+    default:                    return {icon:'•', title:'Notification', cls:''};
   }
 }
 function notifDetail(n){
@@ -1151,6 +1154,14 @@ function notifDetail(n){
   }
   if(n.type==='client_updated') return `${n.name||''}${n.account_number?' ('+n.account_number+')':''}`;
   if(n.type==='client_deleted') return `${n.name||''}${n.account_number?' ('+n.account_number+')':''} removed`;
+  if(n.type==='client_suspended'){
+    const until = n.suspension_end_date ? ` · until ${shortDate(n.suspension_end_date)}` : ' · indefinite';
+    return `${n.name||''}${n.account_number?' ('+n.account_number+')':''}${until}`;
+  }
+  if(n.type==='client_unsuspended'){
+    const until = n.new_end_date ? ` · new end date ${shortDate(n.new_end_date)}` : '';
+    return `${n.name||''}${n.account_number?' ('+n.account_number+')':''}${until}`;
+  }
   if(n.type==='sync') return `${n.inserted||0} inserted, ${n.updated||0} updated, ${n.deleted||0} deleted`;
   return '';
 }
