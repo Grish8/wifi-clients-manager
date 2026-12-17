@@ -3,6 +3,8 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="preconnect" href="https://wifi-clients-manager.onrender.com" crossorigin>
+<link rel="dns-prefetch" href="https://wifi-clients-manager.onrender.com">
 <title>WiFi Clients Manager</title>
 <style>
 .cell-name b, .cell-name small,
@@ -1094,7 +1096,7 @@ tr.suspended-row{background:#F5F3FF}
       <div class="ms-input-wrap">
         <span class="s-ic">🔍</span>
         <input type="text" id="mobileSearchInput" placeholder="Search all clients, phone, or ID…" autocomplete="off"
-               oninput="runMobileSearch()" onkeydown="if(event.key==='Enter')runMobileSearch()">
+               onkeydown="if(event.key==='Enter')runMobileSearch()">
         <button class="clear-x" id="mobileSearchClear" onclick="clearMobileSearch()">✕</button>
       </div>
       <button class="ms-close" onclick="closeMobileSearch()">✕</button>
@@ -1108,6 +1110,13 @@ tr.suspended-row{background:#F5F3FF}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <script>
+window.addEventListener('unhandledrejection', (e) => {
+  console.error('Unhandled promise rejection:', e.reason);
+});
+window.addEventListener('error', (e) => {
+  console.error('Global error:', e.message, e.filename, e.lineno);
+});
+
 /* =========================================================
    CONFIG
    ========================================================= */
@@ -1122,6 +1131,33 @@ const BASE_URL         = API_URL.replace('/clients','');
 let isLoggedIn = false;
 let authToken  = localStorage.getItem('wcm_auth_token') || null;
 function authHeaders(){ return {'Content-Type':'application/json','x-auth-token': authToken || ''}; }
+/* =========================================================
+   FETCH WITH TIMEOUT + RETRY
+   ========================================================= */
+async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try{
+    return await fetch(url, { ...options, signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchWithRetry(url, options = {}, { timeoutMs = 12000, retries = 2, backoff = 600 } = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      return await fetchWithTimeout(url, options, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < retries) {
+        await new Promise(r => setTimeout(r, backoff * Math.pow(2, attempt)));
+      }
+    }
+  }
+  throw lastErr;
+}
 
 function showLogin(){
   document.getElementById('loginScreen').style.display='flex';
@@ -1132,7 +1168,21 @@ function showLogin(){
 function showApp(){
   document.getElementById('loginScreen').style.display='none';
   document.getElementById('appWrapper').classList.add('visible');
-  loadClients(); refreshSyncStatus(); refreshNotifications();
+  // Quick paint: show a subtle loading hint on the KPI numbers
+  document.querySelectorAll('.kpi .num').forEach(el => {
+    if (!el.dataset.loaded) el.style.opacity = '.45';
+  });
+  Promise.allSettled([
+    loadClients(),
+    refreshSyncStatus(),
+    refreshNotifications()
+  ]).then(() => {
+    document.querySelectorAll('.kpi .num').forEach(el => {
+      el.style.opacity = '';
+      el.dataset.loaded = '1';
+    });
+  });
+  startSuspensionTick();
 }
 function togglePassword(id, btn){
   const i=document.getElementById(id);
@@ -1176,7 +1226,7 @@ document.getElementById('loginForm').addEventListener('submit', async function(e
 });
 async function logout(){
   if(!confirm('Are you sure you want to log out?')) return;
-  stopKeepAlive(); stopSyncPolling(); stopNotifPolling();
+  stopKeepAlive(); stopSyncPolling(); stopNotifPolling(); stopSuspensionTick();
   try{ await fetch(`${AUTH_URL}/logout`,{method:'POST',headers:authHeaders()}); }catch(e){}
   authToken = null;
   isLoggedIn = false;
@@ -1190,12 +1240,19 @@ function startKeepAlive(){ stopKeepAlive(); pingBackend(); keepAliveTimer=setInt
 function stopKeepAlive(){ if(keepAliveTimer){ clearInterval(keepAliveTimer); keepAliveTimer=null; } }
 async function pingBackend(){
   if(!isLoggedIn){ stopKeepAlive(); return; }
+  if (document.visibilityState !== 'visible') return;
   try{ const r=await fetch(`${BASE_URL}/ping?_t=${Date.now()}`); setConnectionStatus(r.ok); }catch(e){ setConnectionStatus(false); }
 }
 
 /* sync status */
 let syncPollTimer=null, lastSyncAt=null;
-function startSyncPolling(){ stopSyncPolling(); refreshSyncStatus(); syncPollTimer=setInterval(refreshSyncStatus,60*1000); }
+function startSyncPolling(){
+  stopSyncPolling();
+  refreshSyncStatus();
+  syncPollTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') refreshSyncStatus();
+  }, 60_000);
+}
 function stopSyncPolling(){ if(syncPollTimer){ clearInterval(syncPollTimer); syncPollTimer=null; } }
 async function refreshSyncStatus(){
   try{
@@ -1216,6 +1273,10 @@ function renderSyncStatus(){
   if(el){
     if(!lastSyncAt){ el.textContent='Never synced'; if(dot) dot.classList.add('offline'); }
     else { if(dot) dot.classList.remove('offline'); el.innerHTML=`Synced <b>${text}</b> · <span style="color:var(--green);font-weight:600">All changes saved</span>`; }
+  }
+  if (lastClientsFetchAt) {
+    const el2 = document.getElementById('syncStatusText');
+    if (el2) el2.innerHTML += ` · refreshed <b>${humanizeSync(Math.max(0, Date.now()-lastClientsFetchAt))}</b>`;
   }
   const sc=document.getElementById('syncCardText');
   if(sc) sc.textContent = lastSyncAt ? `Last synced ${text}` : 'Never synced';
@@ -1248,7 +1309,31 @@ function humanizeSync(ms){
 
 /* notifications */
 let notifPollTimer=null, notifications=[], unreadCount=0;
-function startNotifPolling(){ stopNotifPolling(); refreshNotifications(); notifPollTimer=setInterval(refreshNotifications,20*1000); }
+function startNotifPolling(){
+  stopNotifPolling();
+  refreshNotifications();
+  notifPollTimer = setInterval(() => {
+    if (document.visibilityState === 'visible') refreshNotifications();
+  }, 20_000);
+}
+/* Re-render suspension tabs periodically so clients auto-move when their
+   suspension end date passes (e.g. midnight rollover). */
+let suspensionTickTimer = null;
+function startSuspensionTick(){
+  stopSuspensionTick();
+  suspensionTickTimer = setInterval(() => {
+    if (!isLoggedIn || document.visibilityState !== 'visible') return;
+    const active = document.querySelector('.tab-content.active');
+    if (!active) return;
+    if (active.id === 'suspended') renderSuspendedClients();
+    else if (active.id === 'endedSuspension') renderEndedSuspensionClients();
+    // also keep the sidebar badges in sync
+    updateStats();
+  }, 60_000); // every minute
+}
+function stopSuspensionTick(){
+  if (suspensionTickTimer) { clearInterval(suspensionTickTimer); suspensionTickTimer = null; }
+}
 function stopNotifPolling(){ if(notifPollTimer){ clearInterval(notifPollTimer); notifPollTimer=null; } }
 async function refreshNotifications(){
   try{
@@ -1377,8 +1462,28 @@ function resetInactivityTimer(){
 }
 ['click','keypress','mousemove','touchstart'].forEach(evt=>document.addEventListener(evt,resetInactivityTimer,{passive:true}));
 
+/* Refresh when the app is reopened / tab regains focus (production freshness) */
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && isLoggedIn) {
+    // Only refetch if data is older than 60s to avoid thrash
+    if (Date.now() - lastClientsFetchAt > 60_000) {
+      loadClients().catch(()=>{});
+      refreshNotifications();
+    }
+  }
+});
+window.addEventListener('focus', () => {
+  if (isLoggedIn && Date.now() - lastClientsFetchAt > 60_000) {
+    loadClients().catch(()=>{});
+  }
+});
+window.addEventListener('online', () => {
+  if (isLoggedIn) { loadClients().catch(()=>{}); refreshSyncStatus(); }
+});
+
 /* data */
 let clients=[], renewalHistory=[], currentFilter=null;
+let lastClientsFetchAt = 0;
 let lastGlobalSearch={query:'',field:'all',status:'all'};
 function setConnectionStatus(online){
   const dot=document.getElementById('connectionDot'), text=document.getElementById('connectionText');
@@ -1424,11 +1529,21 @@ function normalizeClient(row){
 }
 async function loadClients(){
   try{
-    const [cRes,hRes]=await Promise.all([fetch(API_URL), fetch(HISTORY_API_URL).catch(()=>null)]);
+    const t = Date.now();
+    const [cRes,hRes]=await Promise.all([
+      fetchWithRetry(`${API_URL}?_t=${t}`, { cache: 'no-store' }, { timeoutMs: 15000, retries: 2 }),
+      fetchWithRetry(`${HISTORY_API_URL}?_t=${t}`, { cache: 'no-store' }, { timeoutMs: 15000, retries: 1 }).catch(()=>null)
+    ]);
     if(!cRes.ok) throw new Error('Bad response '+cRes.status);
     if(hRes && hRes.ok) renewalHistory=await hRes.json(); else renewalHistory=[];
     const rows=await cRes.json();
     clients=rows.map(normalizeClient);
+    document.querySelectorAll('.kpi .num').forEach(el => {
+      el.style.opacity = '';
+      el.dataset.loaded = '1';
+    });
+    lastClientsFetchAt = Date.now();
+    if (typeof renderSyncStatus === 'function') renderSyncStatus();
     setConnectionStatus(true);
     updateStats();
     const activeTab=document.querySelector('.tab-content.active');
@@ -1527,8 +1642,9 @@ function getExpiringSoonClients(){
 function getPendingClients(){
   return clients.filter(c => !c.suspended && c.pendingEndDate === true);
 }
+/* Suspended tab: only clients whose suspension is STILL ACTIVE */
 function getSuspendedClients(){
-  return clients.filter(c => c.suspended === true);
+  return clients.filter(c => c.suspended === true && !isSuspensionOver(c));
 }
 function isSuspensionOver(c){
   if (!c.suspended) return false;
@@ -1537,7 +1653,7 @@ function isSuspensionOver(c){
   return d !== null && d < 0;
 }
 function getEndedSuspensionClients(){
-  return clients.filter(c => isSuspensionOver(c));
+  return clients.filter(c => c.suspended === true && isSuspensionOver(c));
 }
 function getCurrentlySuspendedClients(){
   return clients.filter(c => c.suspended === true && !isSuspensionOver(c));
@@ -1964,29 +2080,32 @@ function updateStats(){
   document.getElementById('healthFootText').textContent=`${((activeList.length/totalForDonut)*100).toFixed(1)}% of subscriptions are active`;
   document.getElementById('recordsSynced').textContent=total;
 
-  renderChart();
+  // Chart and expiring list are only needed while the dashboard is visible
+  if(document.getElementById('dashboard').classList.contains('active')){
+    renderChart();
 
-  document.getElementById('expiringSoonCount').textContent=expiringList.length;
-  const shown=expiringList.slice(0,5);
-  document.getElementById('expiringShown').textContent=shown.length;
-  document.getElementById('expiringTotal').textContent=expiringList.length;
-  const tbody=document.getElementById('expiringTableBody');
-  if(tbody){
-    if(shown.length===0){ tbody.innerHTML=`<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">No clients expiring in the next 7 days</td></tr>`; }
-    else {
-      tbody.innerHTML=shown.map(c=>{
-        const d=calculateDaysLeft(c.endDate);
-        return `<tr>
-          <td><div class="cell-name"><b>${escapeHtml(c.name)}</b><small>${escapeHtml(c.accountNumber)}</small></div></td>
-          <td>${escapeHtml(c.plan)}</td>
-          <td>${shortDate(c.endDate)}</td>
-          <td><span class="chip expiring">In ${d} day${d!==1?'s':''}</span></td>
-          <td style="text-align:right"><button class="link-renew" onclick="renewClient('${c.id}')">Renew</button></td>
-        </tr>`;
-      }).join('');
+    document.getElementById('expiringSoonCount').textContent=expiringList.length;
+    const shown=expiringList.slice(0,5);
+    document.getElementById('expiringShown').textContent=shown.length;
+    document.getElementById('expiringTotal').textContent=expiringList.length;
+    const tbody=document.getElementById('expiringTableBody');
+    if(tbody){
+      if(shown.length===0){ tbody.innerHTML=`<tr><td colspan="5" style="text-align:center;color:var(--muted);padding:24px">No clients expiring in the next 7 days</td></tr>`; }
+      else {
+        tbody.innerHTML=shown.map(c=>{
+          const d=calculateDaysLeft(c.endDate);
+          return `<tr>
+            <td><div class="cell-name"><b>${escapeHtml(c.name)}</b><small>${escapeHtml(c.accountNumber)}</small></div></td>
+            <td>${escapeHtml(c.plan)}</td>
+            <td>${shortDate(c.endDate)}</td>
+            <td><span class="chip expiring">In ${d} day${d!==1?'s':''}</span></td>
+            <td style="text-align:right"><button class="link-renew" onclick="renewClient('${c.id}')">Renew</button></td>
+          </tr>`;
+        }).join('');
+      }
     }
+    renderExpiringMobile(expiringList);
   }
-  renderExpiringMobile(expiringList);
 
   const ac=document.getElementById('alertsContainer');
   if(ac){
@@ -2048,7 +2167,11 @@ function renderChart(){
 }
 
 /* GLOBAL SEARCH */
-document.getElementById('globalSearch').addEventListener('input', runGlobalSearch);
+let _searchDebounce;
+document.getElementById('globalSearch').addEventListener('input', () => {
+  clearTimeout(_searchDebounce);
+  _searchDebounce = setTimeout(runGlobalSearch, 180);
+});
 document.getElementById('globalSearch').addEventListener('keydown', e=>{ if(e.key==='Enter') runGlobalSearch(); });
 function runGlobalSearch(){
   const q=(document.getElementById('globalSearch').value||'').trim();
@@ -2095,6 +2218,14 @@ function openMobileSearch(){
   document.getElementById('mobileSearchClear').classList.remove('visible');
   document.getElementById('mobileSearchMeta').textContent='Type to search all clients…';
   document.getElementById('mobileSearchBody').innerHTML='';
+  if (!input.dataset.wired) {
+    input.dataset.wired = '1';
+    let d;
+    input.addEventListener('input', () => {
+      clearTimeout(d);
+      d = setTimeout(runMobileSearch, 180);
+    });
+  }
   setTimeout(()=>input.focus(), 80);
 }
 function closeMobileSearch(ev){
@@ -2340,30 +2471,36 @@ function getDefaultRenewalDate(){
 }
 async function addClient(e){
   e.preventDefault();
-  const accountNumber=document.getElementById('accountNumber').value.trim();
-  if(clients.some(c=>(c.accountNumber||'').toLowerCase()===accountNumber.toLowerCase())){ alert(`❌ Account number "${accountNumber}" already exists.`); return; }
-  const startDate=document.getElementById('startDate').value, endDate=document.getElementById('endDate').value;
-  if(!startDate||!endDate){ alert('❌ Both Start Date and End Date are required.'); return; }
-  const payload={
-    account_number:accountNumber,
-    name:document.getElementById('clientName').value.trim(),
-    phone:document.getElementById('clientPhone').value.trim(),
-    email:document.getElementById('clientEmail').value.trim(),
-    address:document.getElementById('clientAddress').value.trim(),
-    plan:document.getElementById('planType').value,
-    price:parseFloat(document.getElementById('planPrice').value),
-    start_date:startDate, end_date:endDate
-  };
-  showLoading(true);
-  try{
-    const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-    if(!r.ok){ const j=await r.json().catch(()=>({})); alert('❌ '+(j.error||'Failed to add client')); return; }
-    await recordHistory({account_number:payload.account_number,client_name:payload.name,plan:payload.plan,type:'created',previous_end_date:null,new_end_date:payload.end_date});
-    document.getElementById('clientForm').reset(); setDefaultDates();
-    await loadClients(); await refreshNotifications();
-    alert(`✅ Client "${payload.name}" added successfully!`);
-  }catch(err){ alert('❌ Could not connect to the server.'); setConnectionStatus(false); }
-  finally{ showLoading(false); }
+  if (addClient._busy) return;
+  addClient._busy = true;
+  try {
+    const accountNumber=document.getElementById('accountNumber').value.trim();
+    if(clients.some(c=>(c.accountNumber||'').toLowerCase()===accountNumber.toLowerCase())){ alert(`❌ Account number "${accountNumber}" already exists.`); return; }
+    const startDate=document.getElementById('startDate').value, endDate=document.getElementById('endDate').value;
+    if(!startDate||!endDate){ alert('❌ Both Start Date and End Date are required.'); return; }
+    const payload={
+      account_number:accountNumber,
+      name:document.getElementById('clientName').value.trim(),
+      phone:document.getElementById('clientPhone').value.trim(),
+      email:document.getElementById('clientEmail').value.trim(),
+      address:document.getElementById('clientAddress').value.trim(),
+      plan:document.getElementById('planType').value,
+      price:parseFloat(document.getElementById('planPrice').value),
+      start_date:startDate, end_date:endDate
+    };
+    showLoading(true);
+    try{
+      const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+      if(!r.ok){ const j=await r.json().catch(()=>({})); alert('❌ '+(j.error||'Failed to add client')); return; }
+      await recordHistory({account_number:payload.account_number,client_name:payload.name,plan:payload.plan,type:'created',previous_end_date:null,new_end_date:payload.end_date});
+      document.getElementById('clientForm').reset(); setDefaultDates();
+      await loadClients(); await refreshNotifications();
+      alert(`✅ Client "${payload.name}" added successfully!`);
+    }catch(err){ alert('❌ Could not connect to the server.'); setConnectionStatus(false); }
+    finally{ showLoading(false); }
+  } finally {
+    addClient._busy = false;
+  }
 }
 async function deleteClient(id){
   const c=clients.find(x=>String(x.id)===String(id)); if(!c) return;
@@ -2527,11 +2664,30 @@ function downloadCSV(content,filename){
 }
 
 /* init */
-window.addEventListener('DOMContentLoaded',()=>{
-  if(authToken){ isLoggedIn=true; startKeepAlive(); startSyncPolling(); startNotifPolling(); showApp(); }
-  else showLogin();
-  document.getElementById('clientForm').addEventListener('submit',addClient);
+window.addEventListener('DOMContentLoaded', async () => {
+  document.getElementById('clientForm').addEventListener('submit', addClient);
   setDefaultDates();
+
+  if (!authToken) { showLogin(); return; }
+
+  // Verify token before showing the app — avoids a flash of UI then 401s
+  try {
+    const r = await fetchWithTimeout(`${AUTH_URL}/verify`, { headers: authHeaders() }, 8000);
+    if (r.ok) {
+      isLoggedIn = true;
+      startKeepAlive(); startSyncPolling(); startNotifPolling(); startSuspensionTick();
+      showApp();
+    } else {
+      authToken = null;
+      localStorage.removeItem('wcm_auth_token');
+      showLogin();
+    }
+  } catch (e) {
+    // Network slow/offline — still show app optimistically, will retry
+    isLoggedIn = true;
+    startKeepAlive(); startSyncPolling(); startNotifPolling(); startSuspensionTick();
+    showApp();
+  }
 });
 </script>
 </body>
