@@ -118,6 +118,7 @@ async function alreadyRenewed(account_number, renewalDateYMD) {
         await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS suspension_start_date DATE;`);
         await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS suspension_end_date DATE;`);
         await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS suspension_router_disabled BOOLEAN DEFAULT FALSE;`);
+        await pool.query(`ALTER TABLE clients ADD COLUMN IF NOT EXISTS pre_suspension_state VARCHAR(20);`);
 
         await pool.query(`
             CREATE TABLE IF NOT EXISTS renewal_history (
@@ -568,7 +569,7 @@ app.post('/api/clients/:id/suspend', requireAuth, async (req, res) => {
 
     try {
         const current = await pool.query(
-            'SELECT account_number, name, suspended FROM clients WHERE id = $1',
+            'SELECT account_number, name, suspended, end_date, pending_end_date FROM clients WHERE id = $1',
             [id]
         );
         if (current.rows.length === 0) return res.status(404).json({ error: 'Client not found' });
@@ -576,23 +577,38 @@ app.post('/api/clients/:id/suspend', requireAuth, async (req, res) => {
             return res.status(409).json({ error: 'Client is already suspended' });
         }
 
+        // 🆕 Determine which tab the client is in right now
+        const row = current.rows[0];
+        let preState = 'active';
+        if (row.pending_end_date === true || !row.end_date) {
+            preState = 'pending';
+        } else {
+            const end = new Date(row.end_date + 'T12:00:00Z');
+            const today = new Date(); today.setHours(0,0,0,0);
+            const daysLeft = Math.round((end - today) / (1000*60*60*24));
+            preState = daysLeft < 0 ? 'expired' : 'active';
+        }
+
         const result = await pool.query(
             `UPDATE clients SET
                 suspended = TRUE,
                 suspension_start_date = $1,
                 suspension_end_date = $2,
-                suspension_router_disabled = $3
-             WHERE id = $4
+                suspension_router_disabled = $3,
+                pre_suspension_state = $4
+             WHERE id = $5
              RETURNING *`,
             [
                 suspension_start_date,
                 suspension_end_date || null,
                 !!suspension_router_disabled,
+                preState,
                 id
             ]
         );
         console.log(`⏸ Suspended: ${result.rows[0].name} (${result.rows[0].account_number})` +
-                    (suspension_end_date ? ` until ${suspension_end_date}` : ' (indefinite)'));
+                    (suspension_end_date ? ` until ${suspension_end_date}` : ' (indefinite)') +
+                    ` · pre-state=${preState}`);
         pushNotification('client_suspended', {
             name: result.rows[0].name,
             account_number: result.rows[0].account_number,
@@ -625,16 +641,13 @@ app.put('/api/clients/:id/suspend', requireAuth, async (req, res) => {
     }
 });
 
-// ── End suspension: resume remaining days from today ──
+// ── End suspension: return client to the tab it belonged to ──
 app.post('/api/clients/:id/end-suspension', requireAuth, async (req, res) => {
     const { id } = req.params;
     const { new_end_date } = req.body;
-    if (!new_end_date) {
-        return res.status(400).json({ error: 'new_end_date is required' });
-    }
     try {
         const current = await pool.query(
-            'SELECT account_number, name, suspended, end_date FROM clients WHERE id = $1',
+            'SELECT account_number, name, plan, suspended, end_date, pending_end_date, pre_suspension_state FROM clients WHERE id = $1',
             [id]
         );
         if (current.rows.length === 0) return res.status(404).json({ error: 'Client not found' });
@@ -642,45 +655,89 @@ app.post('/api/clients/:id/end-suspension', requireAuth, async (req, res) => {
             return res.status(409).json({ error: 'Client is not currently suspended' });
         }
 
-        const previousEndDate = current.rows[0].end_date;
+        const row = current.rows[0];
+        const preState = row.pre_suspension_state || 'active';
+        const previousEndDate = row.end_date;
+        let result;
+        let returnedTo;
 
-        const result = await pool.query(
-            `UPDATE clients SET
-                suspended = FALSE,
-                suspension_start_date = NULL,
-                suspension_end_date = NULL,
-                suspension_router_disabled = FALSE,
-                end_date = $1
-             WHERE id = $2
-             RETURNING *`,
-            [new_end_date, id]
-        );
-
-        // Log as a renewal in history so the end-date change is traceable
-        try {
-            await pool.query(
-                `INSERT INTO renewal_history
-                    (account_number, client_name, plan, type, previous_end_date, new_end_date)
-                 VALUES ($1, $2, $3, 'renewal', $4, $5)`,
-                [
-                    result.rows[0].account_number,
-                    result.rows[0].name,
-                    result.rows[0].plan,
-                    previousEndDate || null,
-                    new_end_date
-                ]
+        if (preState === 'pending') {
+            result = await pool.query(
+                `UPDATE clients SET
+                    suspended = FALSE,
+                    suspension_start_date = NULL,
+                    suspension_end_date = NULL,
+                    suspension_router_disabled = FALSE,
+                    pre_suspension_state = NULL,
+                    end_date = NULL,
+                    pending_end_date = TRUE
+                 WHERE id = $1
+                 RETURNING *`,
+                [id]
             );
-        } catch (histErr) {
-            console.error('History log failed for end-suspension:', histErr.message);
+            returnedTo = 'Pending End Date';
+        } else if (preState === 'expired') {
+            result = await pool.query(
+                `UPDATE clients SET
+                    suspended = FALSE,
+                    suspension_start_date = NULL,
+                    suspension_end_date = NULL,
+                    suspension_router_disabled = FALSE,
+                    pre_suspension_state = NULL,
+                    pending_end_date = FALSE
+                 WHERE id = $1
+                 RETURNING *`,
+                [id]
+            );
+            returnedTo = 'Expired Users';
+        } else {
+            if (!new_end_date) {
+                return res.status(400).json({ error: 'new_end_date is required for an active client' });
+            }
+            result = await pool.query(
+                `UPDATE clients SET
+                    suspended = FALSE,
+                    suspension_start_date = NULL,
+                    suspension_end_date = NULL,
+                    suspension_router_disabled = FALSE,
+                    pre_suspension_state = NULL,
+                    pending_end_date = FALSE,
+                    end_date = $1
+                 WHERE id = $2
+                 RETURNING *`,
+                [new_end_date, id]
+            );
+            returnedTo = 'Active Clients';
         }
 
-        console.log(`▶ Suspension ended: ${result.rows[0].name} (${result.rows[0].account_number}) → new end date ${new_end_date}`);
+        if (preState === 'active') {
+            // Log as a renewal so the end-date change is traceable
+            try {
+                await pool.query(
+                    `INSERT INTO renewal_history
+                        (account_number, client_name, plan, type, previous_end_date, new_end_date)
+                     VALUES ($1, $2, $3, 'renewal', $4, $5)`,
+                    [
+                        result.rows[0].account_number,
+                        result.rows[0].name,
+                        result.rows[0].plan,
+                        previousEndDate || null,
+                        new_end_date
+                    ]
+                );
+            } catch (histErr) {
+                console.error('History log failed for end-suspension:', histErr.message);
+            }
+        }
+
+        console.log(`▶ Suspension ended: ${result.rows[0].name} (${result.rows[0].account_number}) → returned to ${returnedTo}`);
         pushNotification('client_unsuspended', {
             name: result.rows[0].name,
             account_number: result.rows[0].account_number,
-            new_end_date
+            returned_to: returnedTo,
+            new_end_date: preState === 'active' ? new_end_date : null
         });
-        res.json(result.rows[0]);
+        res.json({ ...result.rows[0], _returned_to: returnedTo });
     } catch (err) {
         sendDbError(res, err, 'End suspension');
     }
