@@ -1634,13 +1634,18 @@ function getExpiredClients(){
 }
 function getExpiringSoonClients(){
   return clients.filter(c => {
-    if (c.suspended || c.pendingEndDate || !c.endDate) return false;
+    if (c.suspended || !c.endDate) return false;
+    // If a real end date exists, trust it over the pending flag
     const d = calculateDaysLeft(c.endDate);
     return d >= 0 && d <= 7;
   });
 }
 function getPendingClients(){
-  return clients.filter(c => !c.suspended && c.pendingEndDate === true);
+  return clients.filter(c =>
+    !c.suspended &&
+    c.pendingEndDate === true &&
+    !c.endDate
+  );
 }
 /* Suspended tab: only clients whose suspension is STILL ACTIVE */
 function getSuspendedClients(){

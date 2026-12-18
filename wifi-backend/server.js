@@ -500,7 +500,7 @@ app.put('/api/clients/:id', async (req, res) => {
         await pool.query(`
             DELETE FROM notified_clients
              WHERE account_number = $1
-               AND $2::date > CURRENT_DATE + 7
+               AND $2::date >= CURRENT_DATE
         `, [account_number, end_date]);
 
         console.log(`✅ Updated client: ${name} (${account_number})`);
@@ -1012,11 +1012,21 @@ async function syncFromGoogleSheet() {
                     const endNorm = normalizeSheetDate(sheetEndDate);
 
                     let startDate, endDate, pendingEndDate;
-                    if (renewalNorm) {
+                    // A client is ONLY "pending end date" when there is a renewal date
+                    // AND no end date at all. If END DATE is present, trust it — the client
+                    // is active / expiring / expired, never pending.
+                    if (endNorm) {
+                        // END DATE present → not pending, regardless of RENEWAL DATE
+                        startDate = startNorm || renewalNorm || null;
+                        endDate = endNorm;
+                        pendingEndDate = false;
+                    } else if (renewalNorm) {
+                        // RENEWAL DATE present but END DATE blank → pending
                         startDate = renewalNorm;
                         endDate = null;
                         pendingEndDate = true;
                     } else {
+                        // Neither → leave as-is (will be skipped upstream if no required fields)
                         startDate = startNorm || null;
                         endDate = endNorm || null;
                         pendingEndDate = false;
@@ -1039,7 +1049,7 @@ async function syncFromGoogleSheet() {
                         skipped++;
                         continue;
                     }
-                    if (renewalNorm) renewalAccounts.add(String(account_number).toUpperCase());
+                    if (renewalNorm && pendingEndDate) renewalAccounts.add(String(account_number).toUpperCase());
 
                     const key = String(account_number).toUpperCase();
                     const existing = accumulated.get(key);
@@ -1113,7 +1123,7 @@ async function syncFromGoogleSheet() {
 
                         start_date = CASE
                             WHEN clients.end_date IS NOT NULL
-                                 AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
+                                 AND clients.end_date >= CURRENT_DATE
                                  AND EXCLUDED.pending_end_date = TRUE
                                 THEN clients.start_date
                             WHEN EXCLUDED.pending_end_date = TRUE
@@ -1122,7 +1132,7 @@ async function syncFromGoogleSheet() {
                         END,
                         end_date = CASE
                             WHEN clients.end_date IS NOT NULL
-                                 AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
+                                 AND clients.end_date >= CURRENT_DATE
                                  AND EXCLUDED.pending_end_date = TRUE
                                 THEN clients.end_date
                             WHEN EXCLUDED.pending_end_date = TRUE
@@ -1131,7 +1141,7 @@ async function syncFromGoogleSheet() {
                         END,
                         pending_end_date = CASE
                             WHEN clients.end_date IS NOT NULL
-                                 AND clients.end_date > (CURRENT_DATE + INTERVAL '7 days')
+                                 AND clients.end_date >= CURRENT_DATE
                                  AND EXCLUDED.pending_end_date = TRUE
                                 THEN FALSE
                             WHEN EXCLUDED.pending_end_date = TRUE
