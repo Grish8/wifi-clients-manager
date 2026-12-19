@@ -1525,6 +1525,8 @@ function normalizeClient(row){
     suspensionEndDate: row.suspension_end_date ? toYMD(row.suspension_end_date) : '',
     suspensionRouterDisabled: bool(row.suspension_router_disabled),
     preSuspensionState: row.pre_suspension_state || null,   // 🆕 'active' | 'expired' | 'pending'
+    remainingDaysAtSuspension: row.remaining_days_at_suspension !== null && row.remaining_days_at_suspension !== undefined
+      ? Number(row.remaining_days_at_suspension) : null,   // 🆕
   };
 }
 async function loadClients(){
@@ -1616,6 +1618,21 @@ function calculateDaysLeft(endDate){
   const end=parseDateExact(endDate); if(!end) return null;
   end.setHours(0,0,0,0);
   return Math.ceil((end-getToday())/(1000*60*60*24));
+}
+/* Remaining active days for a suspended client = frozen value.
+   For non-suspended clients, compute live from endDate. */
+function getRemainingDays(c){
+  if (c.suspended && c.remainingDaysAtSuspension !== null && c.remainingDaysAtSuspension !== undefined) {
+    return c.remainingDaysAtSuspension;   // frozen — does NOT tick down
+  }
+  return calculateDaysLeft(c.endDate);
+}
+
+/* Days left until the suspension ends (the suspension countdown).
+   Returns null if indefinite. */
+function getSuspensionDaysLeft(c){
+  if (!c.suspended || !c.suspensionEndDate) return null;
+  return calculateDaysLeft(c.suspensionEndDate);
 }
 function getClientStatus(c){
   if (c.suspended) return 'suspended';
@@ -1802,11 +1819,10 @@ function openClientDetails(id){
     ['Start date', c.startDate ? formatDate(c.startDate) : '—'],
     ['End date',   c.endDate ? formatDate(c.endDate) : (c.pendingEndDate ? 'Pending' : '—')],
     ['Days left',  (() => {
-        if (!c.endDate) return '—';
-        const d = calculateDaysLeft(c.endDate);
+        const d = getRemainingDays(c);
         if (d === null) return '—';
         if (d < 0) return `${Math.abs(d)} day${Math.abs(d)!==1?'s':''} ago`;
-        return `${d} day${d!==1?'s':''}`;
+        return `${d} day${d!==1?'s':''}${c.suspended ? ' (paused)' : ''}`;
       })()],
     ['Account #',  c.accountNumber || '—'],
     ['Client ID',  `#${c.id}`],
@@ -1824,7 +1840,15 @@ function openClientDetails(id){
   if (c.suspended) {
     const susRows = [
       ['Suspended on', c.suspensionStartDate ? formatDate(c.suspensionStartDate) : '—'],
-      ['Suspension end', c.suspensionEndDate ? formatDate(c.suspensionEndDate) : 'Indefinite'],
+      ['Suspension end', (() => {
+        if (!c.suspensionEndDate) return 'Indefinite';
+        const sl = getSuspensionDaysLeft(c);
+        return formatDate(c.suspensionEndDate) + (sl !== null ? (sl >= 0 ? ` (in ${sl} day${sl!==1?'s':''})` : ' (ended)') : '');
+      })()],
+      ['Remaining active days', (() => {
+        const d = getRemainingDays(c);
+        return d === null ? '—' : `${d} day${d!==1?'s':''} (paused)`;
+      })()],
       ['Was in tab', c.preSuspensionState === 'pending' ? 'Pending End Date'
                    : c.preSuspensionState === 'expired' ? 'Expired Users'
                    : c.preSuspensionState === 'active' ? 'Active Clients'
@@ -1904,9 +1928,13 @@ function renderSuspendedClients(){
   if(listed.length===0){ tbody.innerHTML=''; table.style.display='none'; empty.style.display='block'; return; }
   table.style.display='table'; empty.style.display='none';
   tbody.innerHTML=listed.map(c=>{
-    const rem=calculateDaysLeft(c.endDate);
+    const rem = getRemainingDays(c);                     // frozen
     const remLabel = rem===null?'—':(rem>=0?`${rem} day${rem!==1?'s':''}`:'Expired');
-    const endLabel = c.suspensionEndDate ? shortDate(c.suspensionEndDate) : '<span class="chip suspended">Indefinite</span>';
+    const susLeft = getSuspensionDaysLeft(c);            // separate suspension countdown
+    const endLabel = c.suspensionEndDate
+      ? `${shortDate(c.suspensionEndDate)}` +
+        (susLeft !== null ? `<div style="font-size:.7rem;color:var(--muted);margin-top:2px">${susLeft >= 0 ? `in ${susLeft} day${susLeft!==1?'s':''}` : 'ended'}</div>` : '')
+      : '<span class="chip suspended">Indefinite</span>';
     return `<tr class="suspended-row" data-client-id="${c.id}">
       ${nameCell(c,q)}
       <td>${escapeHtml(c.phone)}</td>
@@ -1938,7 +1966,7 @@ function renderEndedSuspensionClients(){
   if(filtered.length===0){ tbody.innerHTML=''; table.style.display='none'; empty.style.display='block'; return; }
   table.style.display='table'; empty.style.display='none';
   tbody.innerHTML=filtered.map(c=>{
-    const rem=calculateDaysLeft(c.endDate);
+    const rem = getRemainingDays(c);   // frozen
     const remLabel = rem===null?'—':(rem>=0?`${rem} day${rem!==1?'s':''}`:'Expired');
     return `<tr class="suspended-row" data-client-id="${c.id}">
       ${nameCell(c,q)}
@@ -1963,31 +1991,16 @@ async function endSuspension(id){
   const c=clients.find(x=>String(x.id)===String(id)); if(!c) return;
   if(!c.suspended){ alert('This client is not suspended.'); return; }
 
-  const preState = c.preSuspensionState || 'active';   // 'active' | 'expired' | 'pending'
-  const today = new Date(); today.setHours(0,0,0,0);
+  const preState = c.preSuspensionState || 'active';
+  const frozen = getRemainingDays(c);           // frozen value
+  const susLeft = getSuspensionDaysLeft(c);
 
-  let newEndYMD = null;
-  let rem = null;
   let targetTab = '';
-  let body = {};
+  if (preState === 'pending') targetTab = 'Pending End Date';
+  else if (preState === 'expired') targetTab = 'Expired Users';
+  else targetTab = 'Active Clients';
 
-  if (preState === 'pending') {
-    targetTab = 'Pending End Date';
-    body = {};   // server restores pending state, no new_end_date needed
-  } else if (preState === 'expired') {
-    targetTab = 'Expired Users';
-    body = {};   // server keeps the original past end_date
-  } else {
-    // active / expiring → shift remaining days forward
-    rem = calculateDaysLeft(c.endDate);
-    if (rem === null){ alert('❌ This client has no end date to resume from.'); return; }
-    const newEnd = new Date(today.getTime() + rem * 24*60*60*1000);
-    newEndYMD = `${newEnd.getFullYear()}-${String(newEnd.getMonth()+1).padStart(2,'0')}-${String(newEnd.getDate()).padStart(2,'0')}`;
-    targetTab = 'Active Clients';
-    body = { new_end_date: newEndYMD };
-  }
-
-  const early = c.suspensionEndDate && calculateDaysLeft(c.suspensionEndDate) >= 0;
+  const early = c.suspensionEndDate && susLeft !== null && susLeft >= 0;
   const indef = !c.suspensionEndDate;
   const earlyNote = early ? '\n⚠️  This ends the suspension EARLY (before its scheduled end date).'
                   : indef ? '\nℹ️  This was an indefinite suspension.'
@@ -1995,9 +2008,12 @@ async function endSuspension(id){
 
   let msg = `End suspension for "${c.name}"?${earlyNote}\n\n`;
   if (preState === 'active') {
-    msg += `Remaining active days : ${rem} day${rem!==1?'s':''}\n` +
+    const today = new Date(); today.setHours(0,0,0,0);
+    const newEnd = new Date(today.getTime() + frozen * 24*60*60*1000);
+    const newEndYMD = `${newEnd.getFullYear()}-${String(newEnd.getMonth()+1).padStart(2,'0')}-${String(newEnd.getDate()).padStart(2,'0')}`;
+    msg += `Paused remaining days : ${frozen} day${frozen!==1?'s':''}\n` +
            `New end date          : ${formatDate(newEndYMD)}\n\n` +
-           `The client will return to Active Clients and their remaining days count from today.`;
+           `The client will return to Active Clients and these ${frozen} day${frozen!==1?'s':''} count from today.`;
   } else if (preState === 'expired') {
     msg += `The client was already EXPIRED when suspended.\n\n` +
            `They will return to Expired Users with their original (past) end date — no days are added.`;
@@ -2013,13 +2029,14 @@ async function endSuspension(id){
     const r=await fetch(`${API_URL}/${c.id}/end-suspension`,{
       method:'POST',
       headers:authHeaders(),
-      body:JSON.stringify(body)
+      body:JSON.stringify({})       // server derives new_end_date from frozen days
     });
     if(!r.ok){ const j=await r.json().catch(()=>({})); throw new Error(j.error||'End suspension failed'); }
+    const upd = await r.json();
     await loadClients(); await refreshNotifications();
 
     if (preState === 'active') {
-      alert(`▶ Suspension ended for "${c.name}".\nReturned to Active Clients with ${rem} day${rem!==1?'s':''} remaining (new end date ${formatDate(newEndYMD)}).`);
+      alert(`▶ Suspension ended for "${c.name}".\nReturned to Active Clients with ${upd._frozen_days} day${upd._frozen_days!==1?'s':''} remaining (new end date ${formatDate(upd.end_date)}).`);
     } else {
       alert(`▶ Suspension ended for "${c.name}".\nReturned to ${targetTab}.`);
     }
